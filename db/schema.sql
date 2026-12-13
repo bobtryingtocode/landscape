@@ -1,4 +1,4 @@
--- Landscape: accounts, sign-in codes, sessions, credits and search jobs — on Neon (Postgres).
+-- Landscape: accounts, sign-in codes, sessions, credits and search jobs — Postgres on Supabase or Neon.
 -- The API applies this file itself (every statement is idempotent) whenever SCHEMA_VERSION in api/_lib.js
 -- is newer than the database's, so you never have to run it by hand. Kept here so you can read what the database holds.
 
@@ -126,4 +126,20 @@ begin
   end;
   update profiles set credits = p_amount, updated_at = now() where user_id = p_user;
   return query select true, p_amount;
+end $$;
+
+-- Supabase only (the roles below exist there, not on Neon): the public schema is reachable over Supabase's REST API
+-- with the public key, so take every table and credit function away from that path. The site's own connection
+-- (the postgres role, which owns the tables) is unaffected.
+do $$
+declare r record;
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on all tables in schema public from anon, authenticated';
+    execute 'revoke all on all sequences in schema public from anon, authenticated';
+    execute 'revoke execute on all functions in schema public from anon, authenticated, public';
+    for r in select tablename from pg_tables where schemaname = 'public' loop
+      execute format('alter table public.%I enable row level security', r.tablename);
+    end loop;
+  end if;
 end $$;
