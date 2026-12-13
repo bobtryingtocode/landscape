@@ -21,9 +21,13 @@ module.exports = async (req, res) => {
     connections: {},
   };
 
-  // Database (Neon)
-  try { await withTimeout(L.q`select 1`, 8000); out.connections.database = { ok: true }; }
-  catch (e) { out.ok = false; out.connections.database = { ok: false, why: short(e) }; }
+  // Database (Supabase or Neon) — a real query, plus which one and how the link is protected.
+  const db = L.dbInfo();
+  if (!db.configured) { out.ok = false; out.connections.database = { ok: false, why: 'No database connected. Vercel → Integrations → Supabase → connect this project (sets POSTGRES_URL), then redeploy.' }; }
+  else {
+    try { await withTimeout(L.q`select 1`, 10000); out.connections.database = { ok: true, provider: db.provider, note: `${db.provider}${db.pooled ? ' (pooled)' : ''} via ${db.via} — ${db.tls}`, host: owner ? db.host : undefined }; }
+    catch (e) { out.ok = false; out.connections.database = { ok: false, provider: db.provider, why: `${db.provider} via ${db.via}: ${short(e)}` }; }
+  }
 
   // Apify — the records source. A real round-trip, not just "is the variable set".
   const token = L.env('APIFY_TOKEN');
