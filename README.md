@@ -6,13 +6,14 @@ Property research for land buyers and agents: find parcels, see who owns them, s
 - **Across the U.S.:** owner, mailing address, acreage, assessed values and last sale read straight from county assessor rolls and state tax-roll feeds through Apify (528 counties in 22 states for area searches — FL, MA, CT, NJ, NY, NC, WI, MN, MT, AR statewide, plus the big metro counties — and 2,100+ counties for single-address lookups). Sold as credits (1 credit = 1 parcel record).
 - **Listings:** paste any public listings page (LandWatch, Realtor.com, a brokerage search) and the app merges address + asking price into your list.
 
-No build step. `index.html` is the whole app; `api/` holds two Vercel serverless functions; the database is Neon (Postgres), added to the project with one click in Vercel.
+No build step. `index.html` is the whole app; `api/` holds three Vercel serverless functions (`landscape`, `stripe-webhook`, `health`); the database is Postgres on Supabase (Neon also works), connected to the project with one click in Vercel.
 
 ```
 index.html              the app (single file, works offline for CSV/demo data)
 api/landscape.js        search, assessor lookups, listings, accounts, credits, Stripe checkout
 api/stripe-webhook.js   adds credits after a purchase, refills plans monthly
-api/_lib.js             shared helpers (Neon, sign-in codes, Stripe, Apify, plan table)
+api/health.js           connection check: database, Apify, email, Stripe, nationwide switch
+api/_lib.js             shared helpers (Postgres via Supabase or Neon, sign-in codes, Stripe, Apify, plan table)
 db/schema.sql           tables and functions — applied automatically on first use
 mobile/                 the iPhone app (Capacitor) — see mobile/README.md
 vercel.json
@@ -32,7 +33,10 @@ Credits do not roll over. A search reserves its credits when it starts and retur
 ## Setup (about 20 minutes)
 
 ### 1. Database and sign-in emails (inside Vercel)
-1. Vercel → your project → **Storage** → **Create Database** → **Neon** (free tier is plenty). Vercel adds `DATABASE_URL` for you. The tables create themselves the first time the app is used.
+1. **Supabase** (the database): Vercel → your project → **Integrations** → Browse Marketplace → **Supabase** → *Add Integration* → pick this Vercel project and your existing Supabase project (`landscape`). Vercel then holds `POSTGRES_URL` (Supabase's transaction pooler) and friends — nobody types the database password. Redeploy once. The tables and credit functions create themselves on the first request (`db/schema.sql`), so an empty project is fine.
+   - Alternative, no integration: Supabase → Connect → copy the **Transaction pooler** URI, fill in your database password, and add it in Vercel as `SUPABASE_DB_URL` (it wins over every other database variable).
+   - Neon still works: Storage → Neon sets `DATABASE_URL`. If both are connected, `SUPABASE_DB_URL` > `POSTGRES_URL` > `DATABASE_URL` decides; the Connections panel shows which one is live.
+   - Supabase's pooler uses Supabase's own certificate authority. The site encrypts the connection either way; to also *verify* the certificate, download the CA from Supabase → Project Settings → Database → SSL and paste its text into Vercel as `DB_SSL_CA`. The Connections panel says "certificate verified" once it's in.
 2. Vercel → **Integrations** (Marketplace) → **Resend** → add to the project. Vercel adds `RESEND_API_KEY`. Resend's free tier sends 3,000 emails a month.
    - Until you verify a domain in Resend, emails only reach your own address — fine for testing. To sign in real customers, add your domain in Resend and set `MAIL_FROM` to something like `Landscape <login@yourdomain.com>`.
    - Before Resend is connected, the owner email(s) in `OWNER_EMAILS` can still sign in: the code shows up in the app instead of an email.
@@ -53,7 +57,8 @@ Import this repo, then add these environment variables and redeploy:
 
 | Variable | What it is |
 |---|---|
-| `DATABASE_URL` | Set automatically when you add Neon in Storage |
+| `POSTGRES_URL` | Set automatically by the Supabase integration (or `SUPABASE_DB_URL` pasted by hand; `DATABASE_URL` if you use Neon) |
+| `DB_SSL_CA` | Optional. Supabase's CA certificate text, to verify the database certificate |
 | `RESEND_API_KEY` | Set automatically when you add Resend; sends the sign-in codes |
 | `MAIL_FROM` | Optional. Sender for sign-in emails once your domain is verified in Resend |
 | `APIFY_TOKEN` | Apify API token |

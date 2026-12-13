@@ -1,4 +1,4 @@
-// Shared helpers for the Landscape API: Neon (accounts, credits, sessions), email codes, Stripe, Apify, plans.
+// Shared helpers for the Landscape API: Postgres on Supabase or Neon (accounts, credits, sessions), email codes, Stripe, Apify, plans.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -28,14 +28,47 @@ const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
 const sha256 = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 
-// ---------- Neon (Postgres over HTTP) ----------
-// Vercel's Neon integration sets DATABASE_URL (and POSTGRES_URL). Either works.
-let _sql = null, _schemaReady = null;
+// ---------- Postgres: Supabase (or any Postgres) over TCP, Neon over HTTP ----------
+// Vercel's Supabase integration sets POSTGRES_URL (transaction pooler) and POSTGRES_URL_NON_POOLING;
+// Neon's sets DATABASE_URL. SUPABASE_DB_URL, if set, wins over everything (handy when both are connected).
+let _sql = null, _schemaReady = null, _db = null;
+function dbUrl() {
+  for (const k of ['SUPABASE_DB_URL', 'POSTGRES_URL', 'DATABASE_URL', 'POSTGRES_URL_NON_POOLING', 'DATABASE_URL_UNPOOLED']) if (env(k)) return { key: k, url: env(k) };
+  return null;
+}
+function dbInfo() {
+  // Safe to show: which database is in use and how the connection is protected. Never the URL itself.
+  const d = dbUrl(); if (!d) return { configured: false };
+  let host = ''; try { host = new URL(d.url.replace(/^postgres(ql)?:/, 'http:')).hostname; } catch (_) {}
+  const provider = /supabase\.(co|com)$/.test(host) ? 'Supabase' : /neon\.tech$/.test(host) ? 'Neon' : 'Postgres';
+  const local = /^(localhost|127\.0\.0\.1|)$/.test(host);
+  const ca = env('DB_SSL_CA');
+  return { configured: true, provider, host, via: d.key, driver: provider === 'Neon' ? 'neon-http' : 'pg', tls: local ? 'off (local)' : ca ? 'encrypted, certificate verified' : 'encrypted, certificate not verified (add DB_SSL_CA to verify)', pooled: /pooler\.supabase|-pooler\./.test(host) || /:6543\b/.test(d.url) };
+}
+function pgClient(url) {
+  const { Pool } = require('pg'); const tls = require('tls');
+  const info = dbInfo();
+  // Decide TLS ourselves rather than trusting sslmode in the URL (drivers read it differently).
+  let u = url; try { const p = new URL(url.replace(/^postgres(ql)?:/, 'http:')); if (p.searchParams.has('sslmode')) { p.searchParams.delete('sslmode'); u = url.split('?')[0] + (p.search || ''); } } catch (_) {}
+  const ca = env('DB_SSL_CA').replace(/\\n/g, '\n');
+  const ssl = /local/.test(info.tls) ? false : ca ? { rejectUnauthorized: true, ca: [ca, ...tls.rootCertificates] } : { rejectUnauthorized: false };
+  const pool = new Pool({ connectionString: u, ssl, max: 2, idleTimeoutMillis: 10000, connectionTimeoutMillis: 12000 });
+  pool.on('error', () => {});
+  // Same shape the Neon driver offers: a tagged template returning rows, plus .query(text, params).
+  const tag = async (strings, ...vals) => {
+    if (!Array.isArray(strings)) throw new Error('sql must be used as a tagged template');
+    const text = strings.reduce((a, s, i) => a + s + (i < vals.length ? `$${i + 1}` : ''), '');
+    return (await pool.query(text, vals)).rows;
+  };
+  tag.query = async (text, params) => (await pool.query(text, params || [])).rows;
+  return tag;
+}
 function sql() {
   if (_sql) return _sql;
-  const url = env('DATABASE_URL') || env('POSTGRES_URL') || env('DATABASE_URL_UNPOOLED');
-  if (!url) throw new Error('No database yet. In Vercel → Storage, add Neon to this project (it sets DATABASE_URL), then redeploy.');
-  _sql = neon(url);
+  const d = dbUrl();
+  if (!d) throw new Error('No database yet. In Vercel → Integrations, connect Supabase to this project (it sets POSTGRES_URL) — or Storage → Neon — then redeploy.');
+  _db = dbInfo();
+  _sql = _db.driver === 'neon-http' ? neon(d.url) : pgClient(d.url);
   return _sql;
 }
 // The schema file is idempotent; apply it once per warm instance so a fresh database just works.
@@ -271,4 +304,4 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, COST, env, need, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync };
+module.exports = { PLANS, LIMITS, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync };

@@ -1,7 +1,7 @@
 // Landscape API — runs on Vercel at /api/landscape.
 // Free path (no login):  NH assessor cards from Vision/VGSI, public listing pages parsed for address + price.
 // Paid path (login):     nationwide parcel + owner records from county assessor feeds via Apify, metered in credits (1 credit = 1 parcel record).
-// Accounts, credits and search jobs live in Neon (Postgres); sign-in is a 6-digit emailed code.
+// Accounts, credits and search jobs live in Postgres (Supabase or Neon); sign-in is a 6-digit emailed code.
 // Owner data is public record, used for purchase inquiries only.
 const L = require('./_lib');
 
