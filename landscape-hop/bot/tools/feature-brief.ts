@@ -41,6 +41,14 @@ export default defineTool({
     title: input.title,
   }),
   async execute(input, ctx) {
+    if (ctx.session.channelId === "github") {
+      return {
+        ok: false,
+        dryRun: false,
+        error:
+          "Feature-brief writes are disabled on GitHub review turns. Use the playground as the owner.",
+      };
+    }
     const now = new Date().toISOString();
     const brief: FeatureBrief = { ...input, updatedAt: now };
     const prev = (await ctx.host.kv.get(BRIEFS_KEY)) as BriefsDoc | null;
