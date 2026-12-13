@@ -14,7 +14,7 @@
 <meta name="description" content="Research land and homes on and off the market, rate every deal, score how likely an owner is to sell, and build creative offers.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js" integrity="sha384-z2hqtpr/vSDZ8zSjLOiNgnR/mpU799AD93s6rvkNJLI6Hl0YlKXEhDtREzNT749S" crossorigin="anonymous" defer></script>
 <style>
 :root{--paper:#F1F4EF;--ink:#16211C;--muted:#5D6B63;--line:#CBD3CC;--pine:#2F5A45;--pine-deep:#1E3D2E;--ochre:#C98F1F;--alert:#B3432B;--white:#fff;--fill:#E3E9E2;--r:10px;--rs:6px;--shadow:0 1px 0 rgba(22,33,28,.06),0 6px 20px rgba(22,33,28,.06);--mist:#D7E4DC;--sky:#8FB8C9;--foam:rgba(255,255,255,.42)}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
@@ -60,7 +60,7 @@ label{display:block;font-size:.88rem;font-weight:500;color:var(--muted);margin-b
 /* Liquid landing (full-bleed first viewport) */
 body.landing-on .top,body.landing-on .mnav,body.landing-on .wrap>section:not(#v-home){display:none!important}
 body.landing-on .wrap{max-width:none;padding:0;margin:0}
-#v-home.liquid{position:relative;min-height:100svh;overflow:hidden;display:grid;place-items:center;padding:calc(1.2rem + env(safe-area-inset-top)) 1.2rem calc(1.6rem + env(safe-area-inset-bottom))}
+#v-home.liquid.on{position:relative;min-height:100svh;overflow:hidden;display:grid;place-items:center;padding:calc(1.2rem + env(safe-area-inset-top)) 1.2rem calc(1.6rem + env(safe-area-inset-bottom))}
 .liquid-stage{position:absolute;inset:0;background:linear-gradient(155deg,#1E3D2E 0%,#2F5A45 38%,#5F8FA0 72%,#D7E4DC 100%);z-index:0}
 .liquid-blob{position:absolute;border-radius:42% 58% 55% 45%/48% 42% 58% 52%;filter:blur(2px);opacity:.55;mix-blend-mode:soft-light;will-change:transform,border-radius}
 .liquid-blob.a{width:62vw;height:62vw;max-width:720px;max-height:720px;left:-12%;top:-18%;background:radial-gradient(circle at 30% 30%,#E8F2EC,transparent 62%),radial-gradient(circle at 70% 60%,#8FB8C9,transparent 55%);animation:liquidDrift 18s ease-in-out infinite alternate}
@@ -703,7 +703,13 @@ function oauthButtonHtml(provider,extraClass){const label=OAUTH_LABEL[provider]|
 function paintOauthButtons(){
   const providers=(AUTH_CFG&&AUTH_CFG.enabled&&AUTH_CFG.providers)||[];
   const land=$('#oauthButtons'),acct=$('#acctOauth');
-  const html=providers.length?providers.map(p=>oauthButtonHtml(p,land?'':'')).join(''):'<p class="small muted">OAuth is off until SUPABASE_URL and SUPABASE_ANON_KEY are set in Vercel.</p>';
+  // Capacitor WebView cannot complete hosted OAuth redirects yet — keep email codes there.
+  if(NATIVE){
+    if(land)land.innerHTML='<p class="small muted">In the iPhone app, sign in with an email code. OAuth works in Safari / the hosted site.</p>';
+    if(acct)acct.innerHTML='';
+    return;
+  }
+  const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'<p class="small muted">OAuth is off until SUPABASE_URL and SUPABASE_ANON_KEY are set in Vercel.</p>';
   if(land)land.innerHTML=html;
   if(acct)acct.innerHTML=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'';
   document.querySelectorAll('[data-oauth]').forEach(btn=>{btn.onclick=()=>startOauth(btn.dataset.oauth)});
@@ -713,7 +719,8 @@ function getSupabase(){
   if(SB)return SB;
   const lib=supabaseLib();
   if(!lib||!AUTH_CFG||!AUTH_CFG.enabled)return null;
-  SB=lib.createClient(AUTH_CFG.url,AUTH_CFG.anonKey,{auth:{detectSessionInUrl:true,persistSession:true,flowType:'pkce'}});
+  // Own the PKCE exchange ourselves — detectSessionInUrl would consume the code first.
+  SB=lib.createClient(AUTH_CFG.url,AUTH_CFG.anonKey,{auth:{detectSessionInUrl:false,persistSession:true,flowType:'pkce'}});
   return SB;
 }
 async function finishOauthSession(accessToken){
@@ -725,6 +732,7 @@ async function finishOauthSession(accessToken){
   go('search');
 }
 async function startOauth(provider){
+  if(NATIVE){toast('Use email sign-in in the iPhone app for now');return}
   if(!hostedOk()){toast('OAuth needs the hosted app');return}
   if(!AUTH_CFG||!AUTH_CFG.enabled){toast('Add SUPABASE_URL and SUPABASE_ANON_KEY in Vercel, enable the provider in Supabase Auth, then redeploy');return}
   const client=getSupabase();
@@ -735,21 +743,26 @@ async function startOauth(provider){
 }
 async function handleOauthReturn(){
   const q=new URLSearchParams(location.search);
-  const isCb=q.get('auth')==='callback'||q.has('code')||/#access_token=/.test(location.hash);
+  const code=q.get('code');
+  const isCb=q.get('auth')==='callback'||!!code||/#access_token=/.test(location.hash);
   if(!isCb)return false;
+  if(NATIVE){toast('OAuth callbacks are not wired in the iPhone app yet — use email sign-in');history.replaceState(null,'',location.pathname);return true}
   if(!AUTH_CFG||!AUTH_CFG.enabled){toast('OAuth callback received, but Supabase Auth is not configured on the server');return true}
   const client=getSupabase();
   if(!client){toast('Supabase client failed to load');return true}
   try{
-    if(q.has('code')){
-      const {data,error}=await client.auth.exchangeCodeForSession(location.href);
+    if(code){
+      const {data,error}=await client.auth.exchangeCodeForSession(code);
       if(error)throw error;
-      if(data&&data.session&&data.session.access_token)await finishOauthSession(data.session.access_token);
+      if(!(data&&data.session&&data.session.access_token))throw new Error('No OAuth session after code exchange');
+      await finishOauthSession(data.session.access_token);
+    }else if(/#access_token=/.test(location.hash)){
+      const hash=new URLSearchParams(location.hash.replace(/^#/,''));
+      const access=hash.get('access_token');
+      if(!access)throw new Error('No access token in OAuth redirect');
+      await finishOauthSession(access);
     }else{
-      const {data,error}=await client.auth.getSession();
-      if(error)throw error;
-      if(data&&data.session&&data.session.access_token)await finishOauthSession(data.session.access_token);
-      else toast('No OAuth session found after redirect');
+      throw new Error('OAuth callback missing authorization code');
     }
   }catch(e){toast(e.message||'OAuth sign-in failed')}
   history.replaceState(null,'',location.pathname);
