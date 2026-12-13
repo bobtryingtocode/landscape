@@ -4,26 +4,38 @@ const fs = require('fs');
 const path = require('path');
 const { neon } = require('@neondatabase/serverless');
 
+// ---------- Pricing: one table drives checkout, the pricing screen, limits and feature gates ----------
+// One-time searches are credit packs (1 credit = 1 parcel record) that never expire.
+// Editions are monthly subscriptions: the credits refill on each renewal and do not roll over.
 const PLANS = {
-  pack20:  { kind: 'pack', name: 'Landscape — 20 candidates',  amount: 500,  credits: 20 },
-  pack40:  { kind: 'pack', name: 'Landscape — 40 candidates',  amount: 1000, credits: 40 },
-  pack100: { kind: 'pack', name: 'Landscape — 100 candidates', amount: 2500, credits: 100 },
-  starter: { kind: 'plan', name: 'Landscape Starter (100 candidates / month)', amount: 2000, credits: 100 },
-  pro:     { kind: 'plan', name: 'Landscape Pro (220 candidates / month)',     amount: 4000, credits: 220 },
-  max:     { kind: 'plan', name: 'Landscape Max (360 candidates / month)',     amount: 6000, credits: 360 },
+  search20:  { kind: 'pack', name: 'Landscape — one-time search, 20 parcels',  label: 'Single search',  amount: 500,  credits: 20 },
+  search40:  { kind: 'pack', name: 'Landscape — one-time search, 40 parcels',  label: 'Double search',  amount: 1000, credits: 40 },
+  search100: { kind: 'pack', name: 'Landscape — one-time search, 100 parcels', label: 'Market sweep',   amount: 2500, credits: 100 },
+  agent:     { kind: 'plan', name: 'Landscape Agent Edition',    label: 'Agent Edition',    amount: 2500, credits: 125, rank: 1 },
+  broker:    { kind: 'plan', name: 'Landscape Broker Edition',   label: 'Broker Edition',   amount: 5000, credits: 300, rank: 2 },
+  investor:  { kind: 'plan', name: 'Landscape Investor Edition', label: 'Investor Edition', amount: 7500, credits: 500, rank: 3 },
 };
-// Usage limits per account plan (per calendar day, server time). Credits still cap total volume; these stop bursts.
+// What each account level may do. Daily counts reset at midnight UTC. Credits still cap total volume; these stop bursts
+// and keep the Claude bill bounded (a Claude assist costs roughly $0.015, so the caps below are at most ~$9 / $18 / $27 a month).
 const LIMITS = {
-  free:    { searches_per_day: 3,  previews_per_hour: 6,  lookups_per_day: 10,  ai_per_day: 8 },
-  starter: { searches_per_day: 10, previews_per_hour: 10, lookups_per_day: 30,  ai_per_day: 25 },
-  pro:     { searches_per_day: 20, previews_per_hour: 15, lookups_per_day: 60,  ai_per_day: 60 },
-  max:     { searches_per_day: 40, previews_per_hour: 20, lookups_per_day: 120, ai_per_day: 120 },
-  owner:   { searches_per_day: 60, previews_per_hour: 30, lookups_per_day: 200, ai_per_day: 400 },
+  free:     { searches_per_day: 3,  previews_per_hour: 6,  lookups_per_day: 10,  ai_per_day: 3,   proposal: false },
+  agent:    { searches_per_day: 10, previews_per_hour: 10, lookups_per_day: 30,  ai_per_day: 20,  proposal: false },
+  broker:   { searches_per_day: 25, previews_per_hour: 15, lookups_per_day: 75,  ai_per_day: 40,  proposal: true },
+  investor: { searches_per_day: 50, previews_per_hour: 20, lookups_per_day: 150, ai_per_day: 60,  proposal: true },
+  owner:    { searches_per_day: 60, previews_per_hour: 30, lookups_per_day: 200, ai_per_day: 400, proposal: true },
 };
+const planOf = user => isOwner(user.email) ? 'owner' : (LIMITS[user.plan] ? user.plan : 'free');
+const limitsOf = user => LIMITS[planOf(user)];
+// The pricing screen reads this, so the page never has a price the server would not charge.
+function pricing() {
+  const row = ([sku, p]) => ({ sku, kind: p.kind, name: p.name, label: p.label, price: p.amount / 100, credits: p.credits, per_record: Math.round(p.amount / p.credits) / 100, ...(p.kind === 'plan' ? { rank: p.rank, limits: LIMITS[sku] } : {}) });
+  const all = Object.entries(PLANS).map(row);
+  return { plans: all, searches: all.filter(p => p.kind === 'pack'), editions: all.filter(p => p.kind === 'plan'), free: { limits: LIMITS.free } };
+}
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -124,11 +136,16 @@ async function getProfile(user) {
   return rows[0];
 }
 async function getOrCreateProfileByEmail(email) {
-  const rows = await q`insert into profiles (email, credits) values (${email}, ${Number(env('FREE_CREDITS') || 0)}) on conflict (email) do update set updated_at = now() returning *`;
+  // Credits a new account starts with count as bought: they are not wiped by a later plan renewal.
+  const free = Number(env('FREE_CREDITS') || 0);
+  const rows = await q`insert into profiles (email, credits, purchased) values (${email}, ${free}, ${free}) on conflict (email) do update set updated_at = now() returning *`;
   return rows[0];
 }
 function publicProfile(p, user) {
-  return { email: p.email, plan: p.plan, credits: isOwner(user.email) ? 999999 : p.credits, renews_at: p.renews_at, has_subscription: !!p.stripe_subscription_id, owner: isOwner(user.email) };
+  const owner = isOwner(user.email), plan = PLANS[p.plan] && PLANS[p.plan].kind === 'plan' ? p.plan : 'free';
+  return { email: p.email, plan, plan_label: plan === 'free' ? 'Free' : PLANS[plan].label, credits: owner ? 999999 : p.credits, purchased: p.purchased || 0,
+    renews_at: p.renews_at, cancel_at: p.cancel_at || null, payment_due: !!p.stripe_subscription_id && !!p.sub_status && p.sub_status !== 'active' && p.sub_status !== 'trialing',
+    has_subscription: !!p.stripe_subscription_id, has_customer: !!p.stripe_customer_id, owner, limits: LIMITS[owner ? 'owner' : plan] };
 }
 
 // Sign-in code: 6 digits, 10 minutes, 5 tries, at most 5 codes per address per hour.
@@ -154,10 +171,57 @@ async function verifyLogin(email, code) {
   if (row.attempts >= 5) { await q`update login_codes set used_at = now() where id = ${row.id}`; throw Object.assign(new Error('Too many tries. Request a new code.'), { status: 429 }); }
   if (row.code_hash !== sha256(email + ':' + code)) { await q`update login_codes set attempts = attempts + 1 where id = ${row.id}`; throw Object.assign(new Error('That code is not right. Check the email and try again.'), { status: 400 }); }
   await q`update login_codes set used_at = now() where id = ${row.id}`;
-  const prof = await getOrCreateProfileByEmail(email);
+  return openSession(await getOrCreateProfileByEmail(email));
+}
+async function openSession(prof) {
   const token = crypto.randomBytes(32).toString('base64url');
   await q`insert into sessions (token_hash, user_id, expires_at) values (${sha256(token)}, ${prof.user_id}, now() + interval '90 days')`;
   return { token, profile: prof };
+}
+
+// ---------- Sign in with Google (or any provider) through Supabase Auth ----------
+// Supabase runs the OAuth hand-off and gives the browser a short-lived token; we check that token with Supabase,
+// read the verified email, and open the same 90-day Landscape session an emailed code would. Nothing else changes.
+// The URL and publishable key are public by design (they ship to every browser); the defaults are this project's.
+const SUPABASE_DEFAULT = { url: 'https://glhdrtscwjnfwbzyquii.supabase.co', key: 'sb_publishable_8trlTktUrUBK_5nn3q5EPA_VyO2XpG4' };
+const OAUTH_PROVIDERS = { google: 'Google', apple: 'Apple', azure: 'Microsoft', facebook: 'Facebook', linkedin_oidc: 'LinkedIn', github: 'GitHub' };
+function supabaseAuth() {
+  const url = (env('SUPABASE_URL') || env('NEXT_PUBLIC_SUPABASE_URL') || SUPABASE_DEFAULT.url).replace(/\/$/, '');
+  const key = env('SUPABASE_PUBLISHABLE_KEY') || env('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') || env('SUPABASE_ANON_KEY') || env('NEXT_PUBLIC_SUPABASE_ANON_KEY') || (url === SUPABASE_DEFAULT.url ? SUPABASE_DEFAULT.key : '');
+  return { url, key };
+}
+const authCache = { at: 0, value: null };
+async function authConfig() {
+  // Which sign-in buttons to show: only providers actually switched on in Supabase → Authentication → Providers.
+  if (authCache.value && Date.now() - authCache.at < 5 * 60e3) return authCache.value;
+  const { url, key } = supabaseAuth(); let providers = [], why = '';
+  if (!key) why = 'SUPABASE_PUBLISHABLE_KEY is not set.';
+  else try {
+    const r = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) why = `Supabase answered ${r.status}.`;
+    else providers = Object.keys(OAUTH_PROVIDERS).filter(k => j.external && j.external[k]).map(id => ({ id, name: OAUTH_PROVIDERS[id] }));
+  } catch (e) { why = 'Could not reach Supabase.'; }
+  const value = { url, providers, ok: !why, why: why || undefined };
+  if (!why) { authCache.at = Date.now(); authCache.value = value; }
+  return value;
+}
+async function exchangeSupabaseToken(accessToken) {
+  const t = String(accessToken || '');
+  if (t.length < 20 || t.length > 8192) throw Object.assign(new Error('That sign-in did not complete. Try again.'), { status: 400 });
+  const { url, key } = supabaseAuth();
+  if (!key) throw Object.assign(new Error('Sign-in with Google is not switched on yet.'), { status: 503 });
+  const r = await fetch(`${url}/auth/v1/user`, { headers: { apikey: key, Authorization: `Bearer ${t}` } });
+  const u = await r.json().catch(() => ({}));
+  if (!r.ok || !u || !u.id) throw Object.assign(new Error('That sign-in expired. Try again.'), { status: 401 });
+  const email = normEmail(u.email);
+  // Only a provider-verified address may claim an account: that is what makes it safe to match an existing email.
+  if (!validEmail(email) || !(u.email_confirmed_at || u.confirmed_at)) throw Object.assign(new Error('That account has no verified email address, so it cannot be used to sign in here.'), { status: 403 });
+  const prof = await getOrCreateProfileByEmail(email);
+  await q`update profiles set auth_user_id = ${u.id} where user_id = ${prof.user_id} and auth_user_id is distinct from ${u.id}`.catch(() => {});
+  // We keep our own session, so end the Supabase one rather than leave a second live token in the browser's history.
+  fetch(`${url}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: key, Authorization: `Bearer ${t}` } }).catch(() => {});
+  return openSession(prof);
 }
 async function logout(req) {
   const h = req.headers.authorization || ''; const token = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
@@ -221,7 +285,7 @@ async function guard(user, kind, estimate) {
   const [m, d] = await Promise.all([recordsSpend(startOfMonth()), recordsSpend(startOfDay())]);
   if (b.monthly > 0 && m.usd + estimate > b.monthly) { await alertBudget('monthly', m.usd, b.monthly).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Monthly data budget reached ($${m.usd.toFixed(2)} of $${b.monthly}). Raise APIFY_MONTHLY_BUDGET_USD to continue.` : 'The records service has reached its monthly limit. Please try again after the 1st, or contact support.'), { status: 503 }); }
   if (b.daily > 0 && d.usd + estimate > b.daily) { await alertBudget('daily', d.usd, b.daily).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Daily data budget reached ($${d.usd.toFixed(2)} of $${b.daily}).` : 'The records service has reached its daily limit. Please try again tomorrow.'), { status: 503 }); }
-  const plan = isOwner(user.email) ? 'owner' : (user.plan || 'free'); const lim = LIMITS[plan] || LIMITS.free;
+  const lim = limitsOf(user);
   if (kind === 'search') {
     const running = await q`select count(*)::int as n from searches where user_id = ${user.id} and status = 'running' and created_at > now() - interval '30 minutes'`;
     if (running[0].n >= 1) throw Object.assign(new Error('You already have a search running — wait for it to finish.'), { status: 429 });
@@ -240,17 +304,19 @@ async function guard(user, kind, estimate) {
   if (b.monthly > 0 && m.usd + estimate > 0.8 * b.monthly) alertBudget('monthly-80', m.usd, b.monthly).catch(() => {});
 }
 // Claude assist is separate from Apify nationwide budgets — only rate-limits AI calls.
-async function guardAi(user) {
+async function guardAi(user, feature) {
   if (!env('ANTHROPIC_API_KEY')) {
     throw Object.assign(new Error(isOwner(user.email)
       ? 'Claude is not connected yet. Add ANTHROPIC_API_KEY in Vercel → Settings → Environment Variables, then redeploy.'
       : 'Claude assist is not available right now.'), { status: 503 });
   }
-  const plan = isOwner(user.email) ? 'owner' : (user.plan || 'free');
-  const lim = LIMITS[plan] || LIMITS.free;
+  const lim = limitsOf(user);
+  if (feature === 'proposal' && !lim.proposal) {
+    throw Object.assign(new Error('The full proposal pack is part of the Broker and Investor editions. Upgrade under Account & credits to use it.'), { status: 402 });
+  }
   const today = await q`select count(*)::int as n from usage_events where user_id = ${user.id} and kind = 'ai' and created_at >= ${startOfDay()}::timestamptz`;
   if (today[0].n >= lim.ai_per_day) {
-    throw Object.assign(new Error(`Daily Claude limit reached: ${lim.ai_per_day} assists a day on your plan. It resets at midnight UTC.`), { status: 429 });
+    throw Object.assign(new Error(`Daily Claude limit reached: ${lim.ai_per_day} assists a day on your plan. It resets at midnight UTC — a higher edition raises it.`), { status: 429 });
   }
 }
 async function claudeComplete({ system, user, maxTokens = 1400 }) {
@@ -305,11 +371,91 @@ function form(obj, prefix = '', out = []) {
   }
   return out.join('&');
 }
-async function stripe(p, body) {
-  const r = await fetch(`https://api.stripe.com/v1/${p}`, { method: 'POST', headers: { Authorization: `Bearer ${need('STRIPE_SECRET_KEY')}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body: form(body) });
-  const j = await r.json();
-  if (!r.ok) throw new Error(`Stripe: ${(j.error && j.error.message) || r.status}`);
+async function stripe(p, body, method) {
+  // POST with a form body by default; pass method 'GET' to read (body then becomes the query string).
+  const get = method === 'GET';
+  const r = await fetch(`https://api.stripe.com/v1/${p}${get && body ? '?' + form(body) : ''}`, { method: get ? 'GET' : 'POST', headers: { Authorization: `Bearer ${need('STRIPE_SECRET_KEY')}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body: get ? undefined : form(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(`Stripe: ${(j.error && j.error.message) || r.status}`), { stripe: j.error || {}, stripeStatus: r.status });
   return j;
+}
+const stripeMode = () => env('STRIPE_SECRET_KEY').startsWith('sk_live_') ? 'live' : 'test';
+// Each plan is a real Stripe Price, found by a lookup key that includes the amount — so changing a price in PLANS
+// simply makes a new Price the first time someone buys it. Nothing to set up in the Stripe dashboard.
+const lookupKey = sku => `landscape_${sku}_${PLANS[sku].amount}`;
+const skuOfPrice = price => { const k = (price && price.lookup_key) || ''; return Object.keys(PLANS).find(s => lookupKey(s) === k) || (price && price.metadata && PLANS[price.metadata.sku] ? price.metadata.sku : null); };
+const priceCache = new Map();
+async function ensurePrice(sku) {
+  const plan = PLANS[sku]; if (!plan) throw Object.assign(new Error('Unknown plan.'), { status: 400 });
+  const key = lookupKey(sku), ck = stripeMode() + ':' + key;
+  if (priceCache.has(ck)) return priceCache.get(ck);
+  const found = await stripe('prices', { lookup_keys: { 0: key }, active: 'true', limit: 1 }, 'GET');
+  let id = found.data && found.data[0] && found.data[0].id;
+  if (!id) {
+    const made = await stripe('prices', { currency: 'usd', unit_amount: plan.amount, lookup_key: key, metadata: { sku }, product_data: { name: plan.name, metadata: { sku } }, ...(plan.kind === 'plan' ? { recurring: { interval: 'month' } } : {}) });
+    id = made.id;
+  }
+  priceCache.set(ck, id); return id;
+}
+// Where a subscription's billing period sits moved between Stripe API versions; read either shape.
+function subPeriod(sub) {
+  const it = sub.items && sub.items.data && sub.items.data[0] || {};
+  return { start: sub.current_period_start || it.current_period_start || null, end: sub.current_period_end || it.current_period_end || null, price: it.price || null, item: it.id || null };
+}
+const iso = secs => secs ? new Date(secs * 1000).toISOString() : null;
+// The one place a subscription changes an account. Called from the webhook, from the return from checkout, after an
+// in-app plan change, and lazily when a renewal date has passed — so the account is right even if a webhook is missed.
+// Safe to run any number of times: the credit refill is keyed to the billing period and happens once per period.
+async function syncSubscription(userId, sub) {
+  const per = subPeriod(sub);
+  const sku = skuOfPrice(per.price) || (sub.metadata && PLANS[sub.metadata.sku] && PLANS[sub.metadata.sku].kind === 'plan' ? sub.metadata.sku : null);
+  const customer = typeof sub.customer === 'string' ? sub.customer : (sub.customer && sub.customer.id) || null;
+  if (['canceled', 'unpaid', 'incomplete_expired'].includes(sub.status)) {
+    // Subscription over: back to Free. Monthly credits go; one-time-search credits the customer bought stay.
+    const hit = await q`update profiles set plan = 'free', stripe_subscription_id = null, renews_at = null, cancel_at = null, sub_status = null, synced_at = now(), updated_at = now() where user_id = ${userId} and stripe_subscription_id = ${sub.id} returning user_id`;
+    if (hit.length) await rpc('set_credits', { p_user: userId, p_amount: 0, p_reason: 'plan_end', p_ref: `end:${sub.id}` });
+    return { plan: 'free', status: sub.status };
+  }
+  if (sub.status === 'incomplete' || !sku) return { plan: null, status: sub.status };
+  const cancelAt = sub.cancel_at_period_end ? per.end : (sub.cancel_at || null);
+  await q`update profiles set plan = ${sku}, stripe_subscription_id = ${sub.id}, stripe_customer_id = coalesce(${customer}, stripe_customer_id), renews_at = ${iso(per.end)}::timestamptz, cancel_at = ${iso(cancelAt)}::timestamptz, sub_status = ${sub.status}, synced_at = now(), updated_at = now() where user_id = ${userId}`;
+  // Refill only for a period that has actually been paid for (a failed renewal leaves the status past_due).
+  if (['active', 'trialing'].includes(sub.status) && per.start) await rpc('set_credits', { p_user: userId, p_amount: PLANS[sku].credits, p_reason: `plan:${sku}`, p_ref: `sub:${sub.id}:${per.start}` });
+  return { plan: sku, status: sub.status };
+}
+// A finished Checkout: add the credits for a one-time search, or start the edition. Idempotent on the session id.
+async function fulfillSession(session, expectUserId) {
+  const userId = (session.metadata && session.metadata.user_id) || session.client_reference_id;
+  const sku = session.metadata && session.metadata.sku; const plan = PLANS[sku];
+  if (!userId || !plan) return { ok: false, why: 'not a Landscape checkout' };
+  if (expectUserId && userId !== expectUserId) throw Object.assign(new Error('That payment belongs to a different account.'), { status: 403 });
+  if (session.status !== 'complete' || !['paid', 'no_payment_required'].includes(session.payment_status)) return { ok: false, why: 'payment not finished yet' };
+  const customer = typeof session.customer === 'string' ? session.customer : (session.customer && session.customer.id) || null;
+  if (customer) await q`update profiles set stripe_customer_id = ${customer}, updated_at = now() where user_id = ${userId}`;
+  if (session.mode === 'payment') {
+    await rpc('add_credits', { p_user: userId, p_amount: plan.credits, p_reason: `pack:${sku}`, p_ref: session.id });
+  } else if (session.mode === 'subscription') {
+    const subId = typeof session.subscription === 'string' ? session.subscription : (session.subscription && session.subscription.id);
+    if (subId) await syncSubscription(userId, await stripe(`subscriptions/${subId}`, null, 'GET'));
+  }
+  return { ok: true, sku };
+}
+// If a renewal date has passed (or a payment was pending) and no webhook told us what happened, ask Stripe.
+async function refreshSubscription(prof) {
+  if (!prof || !prof.stripe_subscription_id || !env('STRIPE_SECRET_KEY')) return prof;
+  const due = prof.renews_at && new Date(prof.renews_at).getTime() < Date.now();
+  const pending = prof.sub_status && prof.sub_status !== 'active' && (!prof.synced_at || Date.now() - new Date(prof.synced_at).getTime() > 3600e3);
+  if (!due && !pending) return prof;
+  try {
+    await syncSubscription(prof.user_id, await stripe(`subscriptions/${prof.stripe_subscription_id}`, null, 'GET'));
+    await q`update profiles set synced_at = now() where user_id = ${prof.user_id}`;
+  } catch (e) {
+    // A subscription from the other Stripe mode (test vs live) or one deleted in the dashboard no longer exists.
+    if (e.stripe && e.stripe.code === 'resource_missing') await syncSubscription(prof.user_id, { id: prof.stripe_subscription_id, status: 'canceled' }).catch(() => {});
+    else await q`update profiles set synced_at = now() where user_id = ${prof.user_id}`.catch(() => {});
+  }
+  const rows = await q`select * from profiles where user_id = ${prof.user_id}`;
+  return rows[0] || prof;
 }
 function verifyStripeSignature(raw, header, secret) {
   const parts = Object.fromEntries((header || '').split(',').map(p => p.split('=').map(s => s.trim())));
@@ -351,4 +497,4 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };
+module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, openSession, supabaseAuth, authConfig, exchangeSupabaseToken, stripeMode, ensurePrice, subPeriod, syncSubscription, fulfillSession, refreshSubscription, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };

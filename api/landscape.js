@@ -193,34 +193,88 @@ async function requireUser(req) {
 async function spend(user, count, ref) {
   if (L.isOwner(user.email)) return { credits: 999999 };
   const row = await L.rpc('spend_credits', { p_user: user.id, p_amount: count, p_reason: 'nationwide_search', p_ref: ref || '' });
-  if (!row || row.ok === false) { const e = new Error(`Not enough credits — this search needs ${count} and you have ${row ? row.credits : 0}. Buy a pack or pick a plan below.`); e.status = 402; throw e; }
+  if (!row || row.ok === false) { const e = new Error(`Not enough credits — this needs ${count} and you have ${row ? row.credits : 0}. Buy a one-time search or pick an edition below.`); e.status = 402; throw e; }
   return row;
 }
 async function refund(user, count, ref) {
   if (L.isOwner(user.email) || !count) return;
   await L.rpc('add_credits', { p_user: user.id, p_amount: count, p_reason: 'refund_short_results', p_ref: ref || '' });
 }
+const baseUrl = origin => (L.env('APP_URL') || origin || '').replace(/\/$/, '');
 async function checkout(user, sku, origin, native) {
-  const plan = L.PLANS[sku]; if (!plan) throw new Error('Unknown plan.');
-  const prof = await L.getProfile(user);
-  const base = (L.env('APP_URL') || origin || '').replace(/\/$/, '');
+  const plan = L.PLANS[sku]; if (!plan) throw Object.assign(new Error('Unknown plan.'), { status: 400 });
+  if (L.isOwner(user.email)) throw Object.assign(new Error('Owner accounts already have unlimited credits — sign in with a different email to test a purchase.'), { status: 400 });
+  let prof = await L.refreshSubscription(await L.getProfile(user));
+  // Already subscribed: switching editions changes the existing subscription instead of starting a second one.
+  if (plan.kind === 'plan' && prof.stripe_subscription_id) return changePlan(user, prof, sku);
+  const price = await L.ensurePrice(sku);
+  const base = baseUrl(origin), tail = native ? '&native=1' : '';
   const body = {
     mode: plan.kind === 'plan' ? 'subscription' : 'payment',
-    success_url: `${base}/?paid=${sku}${native ? '&native=1' : ''}`, cancel_url: `${base}/?canceled=1${native ? '&native=1' : ''}`,
+    success_url: `${base}/?paid=${sku}&session_id={CHECKOUT_SESSION_ID}${tail}`, cancel_url: `${base}/?canceled=1${tail}`,
     client_reference_id: user.id, metadata: { user_id: user.id, sku, credits: plan.credits },
-    line_items: { 0: { quantity: 1, price_data: { currency: 'usd', unit_amount: plan.amount, product_data: { name: plan.name }, ...(plan.kind === 'plan' ? { recurring: { interval: 'month' } } : {}) } } },
+    line_items: { 0: { quantity: 1, price } },
     allow_promotion_codes: 'true',
   };
-  if (prof.stripe_customer_id) body.customer = prof.stripe_customer_id; else body.customer_email = user.email;
   if (plan.kind === 'plan') body.subscription_data = { metadata: { user_id: user.id, sku } };
-  const s = await L.stripe('checkout/sessions', body);
+  else { body.payment_intent_data = { metadata: { user_id: user.id, sku } }; }
+  const withCustomer = c => Object.assign({}, body, c ? { customer: c } : Object.assign({ customer_email: user.email }, plan.kind === 'pack' ? { customer_creation: 'always' } : {}));
+  let s;
+  try { s = await L.stripe('checkout/sessions', withCustomer(prof.stripe_customer_id)); }
+  catch (e) {
+    // A customer id saved under the other Stripe mode (test vs live) does not exist here: start fresh.
+    if (!(prof.stripe_customer_id && e.stripe && e.stripe.code === 'resource_missing')) throw e;
+    await L.q`update profiles set stripe_customer_id = null where user_id = ${user.id}`;
+    s = await L.stripe('checkout/sessions', withCustomer(null));
+  }
   return { url: s.url };
+}
+// Upgrade: charged now for the difference, a fresh month starts and the new allowance is filled at once.
+// Downgrade: the lower price starts at the next renewal; this month's credits stay.
+async function changePlan(user, prof, sku) {
+  const target = L.PLANS[sku];
+  const sub = await L.stripe(`subscriptions/${prof.stripe_subscription_id}`, null, 'GET');
+  const per = L.subPeriod(sub), current = L.skuOfPrice(per.price) || prof.plan;
+  if (['canceled', 'unpaid', 'incomplete_expired'].includes(sub.status)) { await L.syncSubscription(user.id, sub); throw Object.assign(new Error('Your last subscription has ended — choose the edition again to start a new one.'), { status: 409 }); }
+  if (current === sku && !sub.cancel_at_period_end) throw Object.assign(new Error(`You are already on the ${target.label}.`), { status: 400 });
+  if (sub.status !== 'active' && sub.status !== 'trialing') throw Object.assign(new Error('Your last payment did not go through. Open "Manage subscription" to update your card, then change edition.'), { status: 402 });
+  const price = await L.ensurePrice(sku);
+  const up = (target.rank || 0) > ((L.PLANS[current] && L.PLANS[current].rank) || 0);
+  const body = { items: { 0: { id: per.item, price } }, metadata: { user_id: user.id, sku }, cancel_at_period_end: 'false' };
+  if (current === sku) { delete body.items; }                       // same edition, just undo a pending cancellation
+  else if (up) Object.assign(body, { proration_behavior: 'always_invoice', billing_cycle_anchor: 'now', payment_behavior: 'error_if_incomplete' });
+  else body.proration_behavior = 'none';
+  let updated;
+  try { updated = await L.stripe(`subscriptions/${sub.id}`, body); }
+  catch (e) { if (e.stripe && (e.stripe.type === 'card_error' || e.stripeStatus === 402)) throw Object.assign(new Error('Your card was declined for the upgrade. Open "Manage subscription" to update it, then try again.'), { status: 402 }); throw e; }
+  await L.syncSubscription(user.id, updated);
+  const me = L.publicProfile(await L.getProfile(user), user);
+  const message = current === sku ? `Your ${target.label} will keep renewing.` : up ? `You are now on the ${target.label} — ${target.credits} credits are ready.` : `Switched to the ${target.label}. You keep this month's credits; the new price starts at your next renewal.`;
+  return { changed: true, message, me };
+}
+// Back from Stripe Checkout: confirm the payment straight away rather than waiting on the webhook.
+async function checkoutConfirm(user, sessionId) {
+  if (!/^cs_[A-Za-z0-9_]+$/.test(String(sessionId || ''))) throw Object.assign(new Error('That payment reference is not valid.'), { status: 400 });
+  const out = await L.fulfillSession(await L.stripe(`checkout/sessions/${sessionId}`, null, 'GET'), user.id);
+  return { ok: out.ok, pending: !out.ok, me: L.publicProfile(await L.getProfile(user), user) };
 }
 async function portal(user, origin) {
   const prof = await L.getProfile(user);
-  if (!prof.stripe_customer_id) throw new Error('No subscription on file yet.');
-  const s = await L.stripe('billing_portal/sessions', { customer: prof.stripe_customer_id, return_url: (L.env('APP_URL') || origin || '').replace(/\/$/, '') + '/' });
-  return { url: s.url };
+  if (!prof.stripe_customer_id) throw Object.assign(new Error('No payments on file yet.'), { status: 400 });
+  const args = { customer: prof.stripe_customer_id, return_url: baseUrl(origin) + '/' };
+  try { return { url: (await L.stripe('billing_portal/sessions', args)).url }; }
+  catch (e) {
+    // Stripe needs its customer portal settings saved once; if nobody has done that in the dashboard, save sensible ones here.
+    if (!/configuration/i.test(e.message)) throw e;
+    const key = `stripe_portal:${L.stripeMode()}`;
+    let cfg = (await L.q`select value from meta where key = ${key}`)[0];
+    if (!cfg) {
+      const made = await L.stripe('billing_portal/configurations', { business_profile: { headline: 'Landscape — manage your subscription' }, features: { invoice_history: { enabled: 'true' }, payment_method_update: { enabled: 'true' }, subscription_cancel: { enabled: 'true', mode: 'at_period_end' } } });
+      await L.q`insert into meta (key, value) values (${key}, ${made.id}) on conflict (key) do update set value = excluded.value, updated_at = now()`;
+      cfg = { value: made.id };
+    }
+    return { url: (await L.stripe('billing_portal/sessions', Object.assign({ configuration: cfg.value }, args))).url };
+  }
 }
 
 const AI_SYSTEM = `You are Landscape's deal assistant for land and home buyers and their agents in the United States.
@@ -306,7 +360,7 @@ ${ctx.draft_letter}`,
 }
 
 async function aiProposal(user, b) {
-  await L.guardAi(user);
+  await L.guardAi(user, 'proposal');
   const ctx = parcelContext(b, { forLetter: !!b.draft_letter });
   if (b.draft_letter) ctx.draft_letter = b.draft_letter;
   const out = await L.claudeComplete({
@@ -353,9 +407,12 @@ module.exports = async (req, res) => {
       case 'login_start': return res.json(await L.startLogin(b.email));
       case 'login_verify': { const { token, profile } = await L.verifyLogin(b.email, b.code); return res.json({ token, me: L.publicProfile(profile, { email: profile.email }) }); }
       case 'logout': await L.logout(req); return res.json({ ok: true });
-      case 'me': { const u = await requireUser(req); return res.json(L.publicProfile(await L.getProfile(u), u)); }
-      case 'plans': return res.json({ plans: Object.entries(L.PLANS).map(([sku, p]) => ({ sku, kind: p.kind, name: p.name, price: p.amount / 100, credits: p.credits })) });
+      case 'auth_config': { const c = await L.authConfig(); return res.json({ url: c.url, providers: c.providers }); }
+      case 'auth_exchange': { const { token, profile } = await L.exchangeSupabaseToken(b.access_token); return res.json({ token, me: L.publicProfile(profile, { email: profile.email }) }); }
+      case 'me': { const u = await requireUser(req); return res.json(L.publicProfile(await L.refreshSubscription(await L.getProfile(u)), u)); }
+      case 'plans': return res.json(L.pricing());
       case 'checkout': { const u = await requireUser(req); return res.json(await checkout(u, b.sku, origin, !!b.native)); }
+      case 'checkout_confirm': { const u = await requireUser(req); return res.json(await checkoutConfirm(u, b.session_id)); }
       case 'portal': { const u = await requireUser(req); return res.json(await portal(u, origin)); }
       // ---- nationwide: coverage + free preview ----
       case 'coverage': { const en = L.nationwideEnabled(); if (!en.ok) return res.status(503).json({ error: 'Nationwide search is not available right now.' }); const fresh = !(coverageCache.rows && Date.now() - coverageCache.at < 24 * 3600e3); const rows = await coverage(); if (fresh) await L.recordUsage(null, 'coverage', L.COST.run_overhead).catch(() => {}); return res.json({ coverage: rows, env: L.vercelEnv() }); }

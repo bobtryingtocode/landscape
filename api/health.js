@@ -48,7 +48,12 @@ module.exports = async (req, res) => {
   out.nationwide = L.nationwideEnabled();
   out.budget = L.budgets();
   out.connections.email = L.env('RESEND_API_KEY') ? { ok: true, from: owner ? (L.env('MAIL_FROM') || 'onboarding@resend.dev') : undefined } : { ok: false, why: 'RESEND_API_KEY not set — sign-in emails are off (owner code shows in the app instead).' };
-  out.connections.stripe = L.env('STRIPE_SECRET_KEY') ? { ok: true, mode: L.env('STRIPE_SECRET_KEY').startsWith('sk_live_') ? 'live' : 'test', webhook: !!L.env('STRIPE_WEBHOOK_SECRET') } : { ok: false, why: 'STRIPE_SECRET_KEY not set — purchases are off.' };
+  out.connections.stripe = L.env('STRIPE_SECRET_KEY') ? { ok: true, mode: L.stripeMode(), webhook: !!L.env('STRIPE_WEBHOOK_SECRET') } : { ok: false, why: 'STRIPE_SECRET_KEY not set — purchases are off.' };
+  // Sign in with Google runs through Supabase Auth; this lists the providers switched on there.
+  try {
+    const a = await withTimeout(L.authConfig(), 6000);
+    out.connections.oauth = a.providers.length ? { ok: true, providers: a.providers.map(p => p.name).join(', ') } : { ok: false, why: a.ok ? 'No sign-in provider is switched on in Supabase → Authentication → Providers (turn on Google). Email codes still work.' : `Supabase Auth: ${a.why}` };
+  } catch (e) { out.connections.oauth = { ok: false, why: 'Could not reach Supabase Auth: ' + short(e) }; }
   out.connections.anthropic = L.env('ANTHROPIC_API_KEY')
     ? { ok: true, model: owner ? (L.env('ANTHROPIC_MODEL') || 'claude-sonnet-4-5') : undefined }
     : { ok: false, why: 'ANTHROPIC_API_KEY not set — Claude deal briefs, letter polish, and proposals are off.' };

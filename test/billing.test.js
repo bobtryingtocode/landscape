@@ -1,0 +1,269 @@
+// End-to-end checks for accounts, credits, pricing, Stripe and Google sign-in.
+// Runs the real API handlers against a real Postgres (TEST_DATABASE_URL) with Stripe, Supabase Auth and
+// Anthropic replaced by small in-memory stand-ins. Run: TEST_DATABASE_URL=postgres://... npm test
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { Readable } = require('node:stream');
+
+const DB = process.env.TEST_DATABASE_URL;
+if (!DB) { test('billing (skipped: set TEST_DATABASE_URL to run)', { skip: true }, () => {}); return; }
+
+for (const k of ['POSTGRES_URL', 'DATABASE_URL', 'POSTGRES_URL_NON_POOLING', 'DATABASE_URL_UNPOOLED']) delete process.env[k];
+Object.assign(process.env, { SUPABASE_DB_URL: DB, STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', OWNER_EMAILS: 'owner@example.com', APP_URL: 'https://app.test', ANTHROPIC_API_KEY: 'sk-ant-fake', SUPABASE_URL: 'https://auth.test', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', FREE_CREDITS: '' });
+
+// ---------- stand-in for Stripe ----------
+const S = { prices: [], sessions: {}, subs: {}, calls: [], n: 0, failNext: null };
+const id = p => `${p}_test_${++S.n}`;
+function unform(body) {
+  const out = {};
+  for (const [k, v] of new URLSearchParams(body || '')) {
+    const path = k.replace(/\]/g, '').split('['); let o = out;
+    path.forEach((part, i) => { if (i === path.length - 1) o[part] = v; else o = o[part] = o[part] || {}; });
+  }
+  return out;
+}
+function stripeApi(method, path, q, body) {
+  S.calls.push({ method, path, body });
+  if (S.failNext) { const f = S.failNext; S.failNext = null; return [f.status, { error: f.error }]; }
+  if (path === 'prices' && method === 'GET') return [200, { data: S.prices.filter(p => p.lookup_key === q.get('lookup_keys[0]')) }];
+  if (path === 'prices' && method === 'POST') { const p = { id: id('price'), lookup_key: body.lookup_key, unit_amount: +body.unit_amount, recurring: body.recurring || null, metadata: body.metadata || {} }; S.prices.push(p); return [200, p]; }
+  if (path === 'checkout/sessions' && method === 'POST') {
+    if (body.customer && !/^cus_test_/.test(body.customer)) return [404, { error: { code: 'resource_missing', message: 'No such customer' } }];
+    const s = { id: id('cs'), url: 'https://checkout.test/pay', mode: body.mode, status: 'open', payment_status: 'unpaid', metadata: body.metadata, client_reference_id: body.client_reference_id, customer: body.customer || null, subscription: null, _price: body.line_items[0].price, _sub_meta: body.subscription_data && body.subscription_data.metadata, _success: body.success_url };
+    S.sessions[s.id] = s; return [200, s];
+  }
+  let m;
+  if ((m = path.match(/^checkout\/sessions\/(.+)$/))) return S.sessions[m[1]] ? [200, S.sessions[m[1]]] : [404, { error: { code: 'resource_missing', message: 'No such session' } }];
+  if ((m = path.match(/^subscriptions\/(.+)$/))) {
+    const sub = S.subs[m[1]]; if (!sub) return [404, { error: { code: 'resource_missing', message: 'No such subscription' } }];
+    if (method === 'POST') {
+      if (body.items) sub.items.data[0].price = S.prices.find(p => p.id === body.items[0].price);
+      if (body.metadata) sub.metadata = body.metadata;
+      if (body.cancel_at_period_end) sub.cancel_at_period_end = body.cancel_at_period_end === 'true';
+      if (body.billing_cycle_anchor === 'now') { const now = Math.floor(Date.now() / 1000) + (++S.n); sub.items.data[0].current_period_start = now; sub.items.data[0].current_period_end = now + 30 * 86400; }
+    }
+    return [200, sub];
+  }
+  if (path === 'billing_portal/sessions') return body.configuration || S.portalReady ? [200, { url: 'https://portal.test/x' }] : [400, { error: { message: 'No configuration provided and your test mode default configuration has not been created.' } }];
+  if (path === 'billing_portal/configurations') return [200, { id: id('bpc') }];
+  return [404, { error: { message: 'unknown ' + path } }];
+}
+// The customer pays on Stripe's page.
+function pay(sessionId, { paid = true } = {}) {
+  const s = S.sessions[sessionId]; s.status = 'complete'; s.payment_status = paid ? 'paid' : 'unpaid'; s.customer = s.customer || id('cus');
+  if (s.mode === 'subscription') {
+    const now = Math.floor(Date.now() / 1000);
+    const sub = { id: id('sub'), status: 'active', customer: s.customer, metadata: s._sub_meta, cancel_at_period_end: false, items: { data: [{ id: id('si'), price: S.prices.find(p => p.id === s._price), current_period_start: now, current_period_end: now + 30 * 86400 }] } };
+    S.subs[sub.id] = sub; s.subscription = sub.id;
+  }
+  return s;
+}
+const AUTH = { users: {} };
+const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+global.fetch = async (url, opts = {}) => {
+  const u = new URL(url); const method = opts.method || 'GET';
+  if (u.hostname === 'api.stripe.com') { const [st, body] = stripeApi(method, u.pathname.replace('/v1/', ''), u.searchParams, unform(opts.body)); return json(st, body); }
+  if (u.hostname === 'auth.test') {
+    if (u.pathname === '/auth/v1/settings') return json(200, { external: { google: true, github: false, email: true } });
+    if (u.pathname === '/auth/v1/user') { const who = AUTH.users[(opts.headers.Authorization || '').slice(7)]; return who ? json(200, who) : json(401, { msg: 'invalid JWT' }); }
+    return json(204, {});
+  }
+  if (u.hostname === 'api.anthropic.com') return json(200, { model: 'claude-test', content: [{ type: 'text', text: '## Property\nok' }] });
+  throw new Error('unexpected fetch ' + url);
+};
+
+const L = require('../api/_lib');
+const api = require('../api/landscape');
+const webhook = require('../api/stripe-webhook');
+
+function call(body, token) {
+  return new Promise(resolve => {
+    const res = { headers: {}, code: 200, setHeader() {}, status(c) { this.code = c; return this; }, json(j) { resolve({ status: this.code, body: j }); }, end() { resolve({ status: this.code, body: null }); } };
+    api({ method: 'POST', headers: Object.assign({ origin: 'https://app.test' }, token ? { authorization: 'Bearer ' + token } : {}), body }, res);
+  });
+}
+function hook(event, { secret = 'whsec_test' } = {}) {
+  const raw = JSON.stringify(event), t = Math.floor(Date.now() / 1000);
+  const sig = crypto.createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex');
+  const req = Readable.from([raw]); req.method = 'POST'; req.headers = { 'stripe-signature': `t=${t},v1=${sig}` };
+  return new Promise(resolve => { const res = { code: 200, status(c) { this.code = c; return this; }, json(j) { resolve({ status: this.code, body: j }); }, end() { resolve({ status: this.code }); } }; webhook(req, res); });
+}
+async function signIn(email) {
+  const tok = 'supabase-access-token-' + email; AUTH.users[tok] = { id: crypto.randomUUID(), email, email_confirmed_at: new Date().toISOString() };
+  const r = await call({ action: 'auth_exchange', access_token: tok }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body.token;
+}
+const me = async token => (await call({ action: 'me' }, token)).body;
+const evt = (type, object) => ({ id: id('evt'), type, data: { object } });
+
+test('billing', async t => {
+  // Start from an empty database, so the test also proves a brand-new one sets itself up.
+  const { Pool } = require('pg'); const pool = new Pool({ connectionString: DB });
+  await pool.query('drop table if exists usage_events, searches, credit_ledger, sessions, login_codes, profiles, meta cascade'); await pool.end();
+  let alice, bob;
+
+  await t.test('a fresh database sets itself up, and the pricing table is what was asked for', async () => {
+    const r = await call({ action: 'plans' });
+    assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
+    assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '4');
+  });
+
+  await t.test('Google sign-in through Supabase opens a session; an unverified or unknown token does not', async () => {
+    const cfg = await call({ action: 'auth_config' }); assert.deepEqual(cfg.body.providers, [{ id: 'google', name: 'Google' }]);
+    alice = await signIn('Alice@Example.com'); bob = await signIn('bob@example.com');
+    const a = await me(alice); assert.equal(a.email, 'alice@example.com'); assert.equal(a.plan, 'free'); assert.equal(a.credits, 0);
+    AUTH.users['unverified-token-0123456789'] = { id: crypto.randomUUID(), email: 'eve@example.com', email_confirmed_at: null };
+    assert.equal((await call({ action: 'auth_exchange', access_token: 'unverified-token-0123456789' })).status, 403);
+    assert.equal((await call({ action: 'auth_exchange', access_token: 'never-issued-token-0123456789' })).status, 401);
+    assert.equal((await call({ action: 'me' }, 'not-a-real-session-token-000000')).status, 401);
+  });
+
+  let packSession;
+  await t.test('a one-time search adds its credits exactly once, however many times Stripe or the browser reports it', async () => {
+    const c = await call({ action: 'checkout', sku: 'search20' }, alice); assert.equal(c.status, 200, JSON.stringify(c.body)); assert.equal(c.body.url, 'https://checkout.test/pay');
+    packSession = Object.keys(S.sessions).pop();
+    assert.match(S.sessions[packSession]._success, /session_id=\{CHECKOUT_SESSION_ID\}/);
+    const early = await call({ action: 'checkout_confirm', session_id: packSession }, alice); assert.equal(early.body.ok, false); assert.equal((await me(alice)).credits, 0);
+    pay(packSession);
+    assert.equal((await call({ action: 'checkout_confirm', session_id: packSession }, alice)).body.me.credits, 20);
+    await call({ action: 'checkout_confirm', session_id: packSession }, alice);
+    assert.equal((await hook(evt('checkout.session.completed', S.sessions[packSession]))).status, 200);
+    assert.equal((await hook(evt('checkout.session.completed', S.sessions[packSession]))).status, 200);
+    const a = await me(alice); assert.equal(a.credits, 20); assert.equal(a.purchased, 20);
+  });
+
+  await t.test('nobody can claim someone else\'s payment, and a forged webhook is refused', async () => {
+    assert.equal((await call({ action: 'checkout_confirm', session_id: packSession }, bob)).status, 403);
+    assert.equal((await me(bob)).credits, 0);
+    assert.equal((await call({ action: 'checkout_confirm', session_id: 'cs_../../x' }, bob)).status, 400);
+    assert.equal((await hook(evt('checkout.session.completed', S.sessions[packSession]), { secret: 'whsec_wrong' })).status, 400);
+  });
+
+  await t.test('an unpaid (delayed) checkout gives nothing until the money arrives', async () => {
+    await call({ action: 'checkout', sku: 'search40' }, bob); const sid = Object.keys(S.sessions).pop();
+    pay(sid, { paid: false });
+    await hook(evt('checkout.session.completed', S.sessions[sid])); assert.equal((await me(bob)).credits, 0);
+    S.sessions[sid].payment_status = 'paid';
+    await hook(evt('checkout.session.async_payment_succeeded', S.sessions[sid])); assert.equal((await me(bob)).credits, 40);
+  });
+
+  let sub;
+  await t.test('starting the Agent Edition fills 125 credits on top of bought ones', async () => {
+    await call({ action: 'checkout', sku: 'agent' }, alice); const sid = Object.keys(S.sessions).pop(); pay(sid); sub = S.subs[S.sessions[sid].subscription];
+    await hook(evt('checkout.session.completed', S.sessions[sid]));
+    await call({ action: 'checkout_confirm', session_id: sid }, alice);
+    const a = await me(alice); assert.equal(a.plan, 'agent'); assert.equal(a.plan_label, 'Agent Edition'); assert.equal(a.credits, 145); assert.equal(a.purchased, 20); assert.equal(a.has_subscription, true);
+    assert.equal(S.prices.filter(p => p.lookup_key === 'landscape_agent_2500').length, 1);
+  });
+
+  await t.test('spending uses the monthly allowance first; a refund puts bought credits back', async () => {
+    const u = (await L.q`select user_id from profiles where email = 'alice@example.com'`)[0].user_id;
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 130, p_reason: 'nationwide_search', p_ref: 'job/x/1' })).ok, true);
+    let a = await me(alice); assert.equal(a.credits, 15); assert.equal(a.purchased, 15);
+    await L.rpc('add_credits', { p_user: u, p_amount: 8, p_reason: 'refund_short_results', p_ref: 'job/x/1' });
+    a = await me(alice); assert.equal(a.credits, 23); assert.equal(a.purchased, 20);
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 999, p_reason: 'x', p_ref: 'job/x/2' })).ok, false);
+    assert.equal((await me(alice)).credits, 23);
+  });
+
+  await t.test('a paid renewal refills the allowance once; bought credits survive it', async () => {
+    const it = sub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400;
+    const inv = { id: id('in'), billing_reason: 'subscription_cycle', parent: { subscription_details: { subscription: sub.id } } };
+    await hook(evt('invoice.paid', inv)); await hook(evt('invoice.paid', inv)); await hook(evt('customer.subscription.updated', sub));
+    const a = await me(alice); assert.equal(a.credits, 145); assert.equal(a.purchased, 20);
+  });
+
+  await t.test('a missed webhook is caught the next time the customer opens the app', async () => {
+    const u = (await L.q`select user_id from profiles where email = 'alice@example.com'`)[0].user_id;
+    await L.rpc('spend_credits', { p_user: u, p_amount: 100, p_reason: 'nationwide_search', p_ref: 'job/x/3' });
+    const it = sub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400;
+    await L.q`update profiles set renews_at = now() - interval '1 day' where user_id = ${u}`;
+    const a = await me(alice); assert.equal(a.credits, 145); assert.ok(new Date(a.renews_at) > new Date());
+  });
+
+  await t.test('a failed renewal does not refill, and says so', async () => {
+    const u = (await L.q`select user_id from profiles where email = 'alice@example.com'`)[0].user_id;
+    await L.rpc('spend_credits', { p_user: u, p_amount: 125, p_reason: 'nationwide_search', p_ref: 'job/x/4' });
+    const it = sub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400; sub.status = 'past_due';
+    await hook(evt('customer.subscription.updated', sub));
+    let a = await me(alice); assert.equal(a.credits, 20); assert.equal(a.payment_due, true);
+    assert.equal((await call({ action: 'checkout', sku: 'broker' }, alice)).status, 402);
+    sub.status = 'active'; await hook(evt('invoice.paid', { id: id('in'), subscription: sub.id }));
+    a = await me(alice); assert.equal(a.credits, 145); assert.equal(a.payment_due, false);
+  });
+
+  await t.test('upgrading changes the one subscription, starts a new month and fills the bigger allowance', async () => {
+    const before = Object.keys(S.subs).length;
+    const r = await call({ action: 'checkout', sku: 'investor' }, alice); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.changed, true);
+    const upd = S.calls.filter(c => c.method === 'POST' && c.path === 'subscriptions/' + sub.id).pop().body;
+    assert.equal(upd.billing_cycle_anchor, 'now'); assert.equal(upd.proration_behavior, 'always_invoice'); assert.equal(upd.payment_behavior, 'error_if_incomplete');
+    assert.equal(Object.keys(S.subs).length, before);
+    const a = await me(alice); assert.equal(a.plan, 'investor'); assert.equal(a.credits, 520);
+    assert.equal((await call({ action: 'checkout', sku: 'investor' }, alice)).status, 400);
+  });
+
+  await t.test('a declined card on upgrade changes nothing', async () => {
+    await call({ action: 'checkout', sku: 'agent' }, bob); const sid = Object.keys(S.sessions).pop(); pay(sid); await call({ action: 'checkout_confirm', session_id: sid }, bob);
+    assert.equal((await me(bob)).credits, 165);
+    const calls = S.calls.length; S.failNext = null;
+    const orig = stripeFailOnUpdate(); const r = await call({ action: 'checkout', sku: 'broker' }, bob); orig();
+    assert.equal(r.status, 402); const b = await me(bob); assert.equal(b.plan, 'agent'); assert.equal(b.credits, 165); assert.ok(S.calls.length > calls);
+  });
+
+  await t.test('switching down keeps this month\'s credits and bills the lower price from the next renewal', async () => {
+    const r = await call({ action: 'checkout', sku: 'agent' }, alice); assert.equal(r.body.changed, true);
+    const upd = S.calls.filter(c => c.method === 'POST' && c.path === 'subscriptions/' + sub.id).pop().body;
+    assert.equal(upd.proration_behavior, 'none'); assert.equal(upd.billing_cycle_anchor, undefined);
+    let a = await me(alice); assert.equal(a.plan, 'agent'); assert.equal(a.credits, 520);
+    const it = sub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400;
+    await hook(evt('invoice.paid', { id: id('in'), subscription: sub.id }));
+    a = await me(alice); assert.equal(a.credits, 145);
+  });
+
+  await t.test('the proposal pack is for Broker and Investor; briefs are capped per day', async () => {
+    const body = { parcel: { address: '1 Main St', town: 'Keene' }, scores: {}, offers: [] };
+    assert.equal((await call(Object.assign({ action: 'ai_proposal' }, body), alice)).status, 402);
+    assert.equal((await call(Object.assign({ action: 'ai_brief' }, body), alice)).status, 200);
+    await call({ action: 'checkout', sku: 'broker' }, alice);
+    assert.equal((await call(Object.assign({ action: 'ai_proposal' }, body), alice)).status, 200);
+    const carol = await signIn('carol@example.com');
+    for (let i = 0; i < L.LIMITS.free.ai_per_day; i++) assert.equal((await call(Object.assign({ action: 'ai_brief' }, body), carol)).status, 200);
+    assert.equal((await call(Object.assign({ action: 'ai_brief' }, body), carol)).status, 429);
+  });
+
+  await t.test('cancelling shows an end date, and when it ends the account is Free with bought credits intact', async () => {
+    sub.cancel_at_period_end = true; await hook(evt('customer.subscription.updated', sub));
+    let a = await me(alice); assert.ok(a.cancel_at); assert.equal(a.plan, 'broker');
+    sub.status = 'canceled'; await hook(evt('customer.subscription.deleted', sub)); await hook(evt('customer.subscription.deleted', sub));
+    a = await me(alice); assert.equal(a.plan, 'free'); assert.equal(a.has_subscription, false); assert.equal(a.credits, 20); assert.equal(a.purchased, 20);
+    const again = await call({ action: 'checkout', sku: 'agent' }, alice); assert.equal(again.body.url, 'https://checkout.test/pay');
+  });
+
+  await t.test('manage-subscription works even if the Stripe portal was never set up; a stale customer id starts clean', async () => {
+    assert.equal((await call({ action: 'portal' }, alice)).body.url, 'https://portal.test/x');
+    assert.equal((await L.q`select count(*)::int as n from meta where key = 'stripe_portal:test'`)[0].n, 1);
+    await L.q`update profiles set stripe_customer_id = 'cus_from_live_mode' where email = 'carol@example.com'`;
+    const carol = await signIn('carol@example.com');
+    assert.equal((await call({ action: 'checkout', sku: 'search20' }, carol)).status, 200);
+  });
+
+  await t.test('the owner is never charged', async () => {
+    const owner = await signIn('owner@example.com');
+    const o = await me(owner); assert.equal(o.owner, true); assert.equal(o.credits, 999999);
+    assert.equal((await call({ action: 'checkout', sku: 'agent' }, owner)).status, 400);
+  });
+
+  await t.test('the ledger adds up to every balance', async () => {
+    const rows = await L.q`select p.email, p.credits, p.purchased, coalesce(sum(l.delta), 0)::int as ledger from profiles p left join credit_ledger l on l.user_id = p.user_id group by p.user_id`;
+    for (const r of rows) { assert.equal(r.credits, r.ledger, r.email); assert.ok(r.purchased >= 0 && r.purchased <= r.credits, r.email); }
+  });
+});
+
+// Make the next subscription update fail the way a declined card does.
+function stripeFailOnUpdate() {
+  const real = global.fetch;
+  global.fetch = async (url, opts = {}) => (/\/v1\/subscriptions\//.test(url) && (opts.method || 'GET') === 'POST') ? json(402, { error: { type: 'card_error', code: 'card_declined', message: 'Your card was declined.' } }) : real(url, opts);
+  return () => { global.fetch = real; };
+}

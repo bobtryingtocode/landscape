@@ -11,7 +11,8 @@ No build step. `index.html` is the whole app; `api/` holds three Vercel serverle
 ```
 index.html              the app (single file, works offline for CSV/demo data)
 api/landscape.js        search, assessor lookups, listings, accounts, credits, Stripe, Claude assists
-api/stripe-webhook.js   adds credits after a purchase, refills plans monthly
+api/stripe-webhook.js   keeps accounts in step with Stripe: purchases, renewals, plan changes, cancellations
+test/billing.test.js    the whole paid path against a real Postgres (TEST_DATABASE_URL=… npm test)
 api/health.js           connection check: database, Apify, email, Stripe, Anthropic, nationwide
 api/_lib.js             shared helpers (Postgres via Supabase or Neon, sign-in codes, Stripe, Apify, plan table)
 db/schema.sql           tables and functions — applied automatically on first use
@@ -22,16 +23,38 @@ vercel.json
 ```
 
 
-## Pricing (set in `api/_lib.js` → `PLANS`)
+## Pricing (set in `api/_lib.js` → `PLANS` and `LIMITS`)
 
-| Plan | Price | Credits |
-|---|---|---|
-| Pay as you go | $5 / $10 / $25 | 20 / 40 / 100 |
-| Starter | $20 / month | 100 each month |
-| Pro | $40 / month | 220 each month |
-| Max | $60 / month | 360 each month |
+One credit is one parcel record with its owner data. The pricing screen, checkout, limits and feature gates all read the same table, so changing a number there changes it everywhere.
 
-Credits do not roll over. A search reserves its credits when it starts and returns any it didn't use when it finishes — the user only pays for parcels that came back. "Preview count" is free.
+**One-time searches** — pay once, no subscription; these credits never expire.
+
+| | Price | Parcels | Per parcel |
+|---|---|---|---|
+| Single search | $5 | 20 | $0.25 |
+| Double search | $10 | 40 | $0.25 |
+| Market sweep | $25 | 100 | $0.25 |
+
+**Editions** — monthly, cancel any time; the allowance refills at each renewal and does not roll over.
+
+| | Free | Agent Edition | Broker Edition | Investor Edition |
+|---|---|---|---|---|
+| Price | $0 | **$25 / month** | **$50 / month** | **$75 / month** |
+| Parcel records each month | pay per search | 125 | 300 | 500 |
+| Per parcel | $0.25 | $0.20 | $0.17 | $0.15 |
+| Nationwide searches a day | 3 | 10 | 25 | 50 |
+| Single-address owner lookups a day | 10 | 30 | 75 | 150 |
+| Claude briefs / letter polishes a day | 3 | 20 | 40 | 60 |
+| Full proposal pack | – | – | yes | yes |
+| New Hampshire search, scoring, offers, letters | free | free | free | free |
+
+How it behaves:
+
+- A search reserves its credits when it starts and returns any it didn't use — the customer only pays for parcels that came back. "Preview count" is free.
+- A subscriber who also buys a one-time search keeps those credits through every renewal; the monthly allowance is always spent first.
+- **Upgrade** (e.g. Agent → Investor): the card is charged the difference at once, a new month starts that day and the bigger allowance is filled. **Switch down**: this month's credits stay and the lower price starts at the next renewal. **Cancel** (in "Manage subscription"): the edition runs to the end of the paid month, then the account is Free and keeps any one-time-search credits.
+- A renewal that fails to charge does not refill; the account says so and points to "Manage subscription".
+- Cost side: a parcel record costs about $0.02 and a Claude assist about $0.015, so a fully used Investor month costs roughly $10 in records plus at most ~$27 in Claude.
 
 ## Setup (about 20 minutes)
 
@@ -66,7 +89,8 @@ Import this repo, then add these environment variables and redeploy:
 | `MAIL_FROM` | Optional. Sender for sign-in emails once your domain is verified in Resend |
 | `APIFY_TOKEN` | Apify API token |
 | `STRIPE_SECRET_KEY` | Stripe secret key (`sk_live_…` or `sk_test_…`) |
-| `STRIPE_WEBHOOK_SECRET` | From the webhook you create in step 4 (`whsec_…`) |
+| `STRIPE_WEBHOOK_SECRET` | Recommended. From the webhook you create in step 4 (`whsec_…`) |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Optional. Only if sign-in with Google should use a different Supabase project than the built-in one |
 | `APP_URL` | Your app's address, used for checkout return links |
 | `OWNER_EMAILS` | Your own email(s), comma separated — unlimited credits, no charge, sees the Usage & limits panel |
 | `NATIONWIDE_ENABLED` | **Production only.** Must be `true` before nationwide search works on the live site. Preview deployments don't need it |
@@ -77,17 +101,23 @@ Import this repo, then add these environment variables and redeploy:
 | `ANTHROPIC_MODEL` | Optional. Claude model id (default `claude-sonnet-4-5`) |
 
 ### 4. Stripe (payments)
-1. Developers → Webhooks → **Add endpoint**: `https://<your app>/api/stripe-webhook`
-2. Events: `checkout.session.completed`, `invoice.paid`, `customer.subscription.deleted`
-3. Copy the signing secret into `STRIPE_WEBHOOK_SECRET` on Vercel and redeploy.
-4. Settings → Billing → Customer portal: turn it on so "Manage subscription" works.
+1. In Stripe → Developers → API keys, copy the **Secret key** and add it in Vercel as `STRIPE_SECRET_KEY`. Redeploy. That alone turns purchases on: the products and prices create themselves in Stripe the first time each one is bought, and a purchase is confirmed the moment the customer returns from checkout.
+2. Recommended (keeps renewals and cancellations up to date the minute they happen, instead of the next time the customer opens the app): Developers → Webhooks → **Add endpoint** `https://<your app>/api/stripe-webhook` with events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET` on Vercel and redeploy.
 
-Prices are created on the fly at checkout from the `PLANS` table, so there is nothing to set up in the Stripe dashboard beyond the webhook. Test with `sk_test_` keys and card `4242 4242 4242 4242` first.
+Start with a test key (`sk_test_…`) and card `4242 4242 4242 4242`; switch to the live key when it all looks right. "Manage subscription" works without any dashboard setup.
+
+### 5. Sign in with Google (Supabase Auth)
+Email codes work on their own. To add a "Continue with Google" button:
+1. Google Cloud Console → APIs & Services → Credentials → **Create OAuth client ID** (type: Web application). Under *Authorized redirect URIs* add `https://<your-supabase-project>.supabase.co/auth/v1/callback`. Copy the client ID and secret.
+2. Supabase → Authentication → **Sign In / Providers** → Google → turn it on and paste the client ID and secret.
+3. Supabase → Authentication → **URL Configuration** → set *Site URL* to your app's address (for example `https://landscape-henna.vercel.app`).
+
+The button appears by itself once Google is switched on — the app asks Supabase which providers are enabled (Apple, Microsoft, Facebook, LinkedIn and GitHub work the same way). Supabase proves who the person is; the app then opens its usual 90-day session for that verified email, so a customer who first signed in with an email code and later uses Google lands in the same account. If the site should use a different Supabase project than the built-in one, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in Vercel.
 
 ## Spending guardrails
 Four layers keep the records bill bounded:
 1. **Credits** — every record costs the user a credit; no credits, no search.
-2. **Per-plan limits** (`LIMITS` in `api/_lib.js`) — searches per day (free 3, starter 10, pro 20, max 40), previews per hour, owner lookups per day, and one running search per account.
+2. **Per-edition limits** (`LIMITS` in `api/_lib.js`) — searches per day (Free 3, Agent 10, Broker 25, Investor 50), previews per hour, owner lookups per day, and one running search per account.
 3. **Dollar budgets** — every paid call is logged in `usage_events` with its estimated cost; new calls stop when the month's or day's budget would be exceeded, and the owner gets an email at 80% and 100%.
 4. **Apify's own limit** — set a monthly spending limit in Apify Console → Settings → Limits as the backstop nothing in this code can override.
 
@@ -102,10 +132,10 @@ On a parcel’s detail page, signed-in users can:
 - **Write brief with Claude** — turns scores, flags, and creative offers into a short action brief
 - **Polish with Claude** — rewrites the off-market outreach letter while keeping the sender and address facts
 
-Add `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) in Vercel, then redeploy. Daily assist caps live in `LIMITS.ai_per_day` in `api/_lib.js` (free 8 → Max 120; owner 400). Calls are logged as `usage_events.kind = 'ai'` for the owner Usage panel.
+Add `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) in Vercel, then redeploy. Daily assist caps live in `LIMITS.ai_per_day` in `api/_lib.js` (Free 3, Agent 20, Broker 40, Investor 60; owner 400). The full proposal pack is a Broker and Investor feature. Calls are logged as `usage_events.kind = 'ai'` for the owner Usage panel.
 
 ## Sign-in
-No passwords. A user enters their email, gets a 6-digit code (10-minute life, 5 tries), and the app keeps a 90-day session. Sessions are revoked by "Sign out" or by deleting rows from `sessions`.
+No passwords. A user enters their email, gets a 6-digit code (10-minute life, 5 tries), and the app keeps a 90-day session. With Google switched on in Supabase (setup step 5) there is also a "Continue with Google" button that ends in the same session. Sessions are revoked by "Sign out" or by deleting rows from `sessions`.
 
 ## How a nationwide search is billed
 A search is a background job. `search_start` reserves the user's credits (20, 40 or 100), starts the Apify run with the user's filters (county / town / ZIP, property type, owner type, absentee, value range) and a spend cap, and records the job in `searches`. The browser then calls `search_poll` every few seconds; when the run finishes the API reads the rows, charges one credit per parcel actually returned, refunds the rest, and stores the mapped parcels on the job so a refreshed page can pick them up. Runs take one to two minutes because the actor reads the county's live feed. Government-owned parcels are always excluded.
