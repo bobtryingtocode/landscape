@@ -23,7 +23,7 @@ const LIMITS = {
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -131,6 +131,47 @@ function publicProfile(p, user) {
   return { email: p.email, plan: p.plan, credits: isOwner(user.email) ? 999999 : p.credits, renews_at: p.renews_at, has_subscription: !!p.stripe_subscription_id, owner: isOwner(user.email) };
 }
 
+async function createSessionForProfile(prof) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  await q`insert into sessions (token_hash, user_id, expires_at) values (${sha256(token)}, ${prof.user_id}, now() + interval '90 days')`;
+  return token;
+}
+
+function supabaseAuthConfig() {
+  const url = env('SUPABASE_URL').replace(/\/$/, '');
+  const anonKey = env('SUPABASE_ANON_KEY');
+  const providers = (env('SUPABASE_AUTH_PROVIDERS') || 'google,github,apple')
+    .split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+  const enabled = !!(url && anonKey);
+  return { enabled, url: enabled ? url : null, anonKey: enabled ? anonKey : null, providers: enabled ? providers : [] };
+}
+
+async function loginWithSupabase(accessToken) {
+  const cfg = supabaseAuthConfig();
+  if (!cfg.enabled) throw Object.assign(new Error('Supabase Auth is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY in Vercel, enable OAuth providers in Supabase Auth, then redeploy.'), { status: 503 });
+  const token = String(accessToken || '').trim();
+  if (!token || token.length < 20) throw Object.assign(new Error('Missing Supabase access token.'), { status: 400 });
+  const r = await fetch(`${cfg.url}/auth/v1/user`, {
+    headers: { Authorization: `Bearer ${token}`, apikey: cfg.anonKey },
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = body && (body.msg || body.error_description || body.error) || `Supabase Auth rejected the session (${r.status})`;
+    throw Object.assign(new Error(String(msg)), { status: 401 });
+  }
+  const email = normEmail(body.email);
+  if (!validEmail(email)) throw Object.assign(new Error('That OAuth account has no email we can use. Allow email access for the provider in Supabase Auth.'), { status: 400 });
+  const supabaseUserId = String(body.id || '').trim() || null;
+  let prof = await getOrCreateProfileByEmail(email);
+  if (supabaseUserId) {
+    await q`update profiles set supabase_user_id = ${supabaseUserId}, updated_at = now() where user_id = ${prof.user_id}`;
+    const refreshed = await q`select * from profiles where user_id = ${prof.user_id}`;
+    if (refreshed[0]) prof = refreshed[0];
+  }
+  const sessionToken = await createSessionForProfile(prof);
+  return { token: sessionToken, profile: prof, provider: (body.app_metadata && body.app_metadata.provider) || 'oauth' };
+}
+
 // Sign-in code: 6 digits, 10 minutes, 5 tries, at most 5 codes per address per hour.
 async function startLogin(email) {
   email = normEmail(email);
@@ -155,8 +196,7 @@ async function verifyLogin(email, code) {
   if (row.code_hash !== sha256(email + ':' + code)) { await q`update login_codes set attempts = attempts + 1 where id = ${row.id}`; throw Object.assign(new Error('That code is not right. Check the email and try again.'), { status: 400 }); }
   await q`update login_codes set used_at = now() where id = ${row.id}`;
   const prof = await getOrCreateProfileByEmail(email);
-  const token = crypto.randomBytes(32).toString('base64url');
-  await q`insert into sessions (token_hash, user_id, expires_at) values (${sha256(token)}, ${prof.user_id}, now() + interval '90 days')`;
+  const token = await createSessionForProfile(prof);
   return { token, profile: prof };
 }
 async function logout(req) {
@@ -351,4 +391,4 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };
+module.exports = { PLANS, LIMITS, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };

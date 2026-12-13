@@ -75,6 +75,17 @@ Import this repo, then add these environment variables and redeploy:
 | `FREE_CREDITS` | Optional. Credits a brand-new account starts with (default 0) |
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude deal briefs and letter polish on the parcel detail page. Create one at console.anthropic.com |
 | `ANTHROPIC_MODEL` | Optional. Claude model id (default `claude-sonnet-4-5`) |
+| `SUPABASE_URL` | Supabase project URL (Auth → Project URL). Required for Google / GitHub / Apple OAuth |
+| `SUPABASE_ANON_KEY` | Supabase anon/public key (safe in the browser). Required with `SUPABASE_URL` |
+| `SUPABASE_AUTH_PROVIDERS` | Optional. Comma list of enabled OAuth providers (default `google,github,apple`) |
+
+### 3b. Supabase Auth (OAuth)
+1. Supabase → **Authentication → Providers**: turn on Google, GitHub, and/or Apple and paste each provider’s client id/secret.
+2. Authentication → **URL configuration**: set Site URL to your app (`https://landscape-henna.vercel.app` or your custom domain) and add Redirect URLs for that origin (and any preview URLs you use), e.g. `https://landscape-henna.vercel.app/**`.
+3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` in Vercel (from Supabase → Project Settings → API), then redeploy.
+4. The landing page and Account card show **Continue with Google / GitHub / Apple**. After OAuth, the app exchanges the Supabase access token for a Landscape session (same 90-day sessions table as email codes).
+
+Email 6-digit codes still work when Resend is configured — OAuth is additive.
 
 ### 4. Stripe (payments)
 1. Developers → Webhooks → **Add endpoint**: `https://<your app>/api/stripe-webhook`
@@ -94,7 +105,7 @@ Four layers keep the records bill bounded:
 Production is off by default: nationwide search only runs on the live site once `NATIONWIDE_ENABLED=true` and a monthly budget are set. Preview deployments (any non-`main` branch, e.g. `dev`) run with the small default budget, which is how to test with a real token safely. The owner sees spend, budget and per-user usage in the app's **Usage & limits** card.
 
 ## Checking connections
-Open `/api/health` on any deployment (for example `https://landscape-henna.vercel.app/api/health`). It answers with a yes/no for each connection — database, Apify (a real round-trip with the token, so a wrong or expired token shows up here), sign-in email, Stripe — plus whether nationwide search is switched on and which GitHub commit is running. It never returns a secret. The same report sits at the top of the owner's **Usage & limits** card in the app, where the owner also sees which Apify account the site is using. The Apify connector inside claude.ai is Claude's own login and cannot be borrowed by a website: the site reaches your Apify account only through `APIFY_TOKEN` in Vercel.
+Open `/api/health` on any deployment (for example `https://landscape-henna.vercel.app/api/health`). It answers with a yes/no for each connection — database, Apify (a real round-trip with the token, so a wrong or expired token shows up here), sign-in email, Supabase OAuth, Stripe — plus whether nationwide search is switched on and which GitHub commit is running. It never returns a secret. The same report sits at the top of the owner's **Usage & limits** card in the app, where the owner also sees which Apify account the site is using. The Apify connector inside claude.ai is Claude's own login and cannot be borrowed by a website: the site reaches your Apify account only through `APIFY_TOKEN` in Vercel.
 
 ## Claude assist (optional)
 On a parcel’s detail page, signed-in users can:
@@ -105,7 +116,12 @@ On a parcel’s detail page, signed-in users can:
 Add `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) in Vercel, then redeploy. Daily assist caps live in `LIMITS.ai_per_day` in `api/_lib.js` (free 8 → Max 120; owner 400). Calls are logged as `usage_events.kind = 'ai'` for the owner Usage panel.
 
 ## Sign-in
-No passwords. A user enters their email, gets a 6-digit code (10-minute life, 5 tries), and the app keeps a 90-day session. Sessions are revoked by "Sign out" or by deleting rows from `sessions`.
+Two paths, same Landscape session:
+
+1. **Supabase OAuth** — Google, GitHub, or Apple (when `SUPABASE_URL` + `SUPABASE_ANON_KEY` are set and the provider is enabled in Supabase Auth).
+2. **Email code** — 6 digits, 10-minute life, 5 tries (Resend).
+
+The app keeps a 90-day session token. Sessions are revoked by "Sign out" or by deleting rows from `sessions`. The liquid landing page is the first viewport; signed-in users skip into the app.
 
 ## How a nationwide search is billed
 A search is a background job. `search_start` reserves the user's credits (20, 40 or 100), starts the Apify run with the user's filters (county / town / ZIP, property type, owner type, absentee, value range) and a spend cap, and records the job in `searches`. The browser then calls `search_poll` every few seconds; when the run finishes the API reads the rows, charges one credit per parcel actually returned, refunds the rest, and stores the mapped parcels on the job so a refreshed page can pick them up. Runs take one to two minutes because the actor reads the county's live feed. Government-owned parcels are always excluded.

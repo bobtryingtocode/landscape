@@ -13,9 +13,10 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="description" content="Research land and homes on and off the market, rate every deal, score how likely an owner is to sell, and build creative offers.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js" integrity="sha384-z2hqtpr/vSDZ8zSjLOiNgnR/mpU799AD93s6rvkNJLI6Hl0YlKXEhDtREzNT749S" crossorigin="anonymous" defer></script>
 <style>
-:root{--paper:#F1F4EF;--ink:#16211C;--muted:#5D6B63;--line:#CBD3CC;--pine:#2F5A45;--pine-deep:#1E3D2E;--ochre:#C98F1F;--alert:#B3432B;--white:#fff;--fill:#E3E9E2;--r:10px;--rs:6px;--shadow:0 1px 0 rgba(22,33,28,.06),0 6px 20px rgba(22,33,28,.06)}
+:root{--paper:#F1F4EF;--ink:#16211C;--muted:#5D6B63;--line:#CBD3CC;--pine:#2F5A45;--pine-deep:#1E3D2E;--ochre:#C98F1F;--alert:#B3432B;--white:#fff;--fill:#E3E9E2;--r:10px;--rs:6px;--shadow:0 1px 0 rgba(22,33,28,.06),0 6px 20px rgba(22,33,28,.06);--mist:#D7E4DC;--sky:#8FB8C9;--foam:rgba(255,255,255,.42)}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--paper);color:var(--ink);font-family:Figtree,system-ui,sans-serif;font-size:16px;line-height:1.5}
 h1,h2,h3{margin:0;font-weight:600;line-height:1.15}
@@ -56,6 +57,46 @@ label{display:block;font-size:.88rem;font-weight:500;color:var(--muted);margin-b
 .dial svg{width:100%;height:auto;display:block}
 .dial .center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .dial .center .num{font-size:4.2rem;line-height:1}
+/* Liquid landing (full-bleed first viewport) */
+body.landing-on .top,body.landing-on .mnav,body.landing-on .wrap>section:not(#v-home){display:none!important}
+body.landing-on .wrap{max-width:none;padding:0;margin:0}
+#v-home.liquid.on{position:relative;min-height:100svh;overflow:hidden;display:grid;place-items:center;padding:calc(1.2rem + env(safe-area-inset-top)) 1.2rem calc(1.6rem + env(safe-area-inset-bottom))}
+.liquid-stage{position:absolute;inset:0;background:linear-gradient(155deg,#1E3D2E 0%,#2F5A45 38%,#5F8FA0 72%,#D7E4DC 100%);z-index:0}
+.liquid-blob{position:absolute;border-radius:42% 58% 55% 45%/48% 42% 58% 52%;filter:blur(2px);opacity:.55;mix-blend-mode:soft-light;will-change:transform,border-radius}
+.liquid-blob.a{width:62vw;height:62vw;max-width:720px;max-height:720px;left:-12%;top:-18%;background:radial-gradient(circle at 30% 30%,#E8F2EC,transparent 62%),radial-gradient(circle at 70% 60%,#8FB8C9,transparent 55%);animation:liquidDrift 18s ease-in-out infinite alternate}
+.liquid-blob.b{width:48vw;height:48vw;max-width:560px;max-height:560px;right:-10%;bottom:-12%;background:radial-gradient(circle at 40% 40%,#C98F1F55,transparent 60%),radial-gradient(circle at 70% 30%,#F1F4EF,transparent 50%);animation:liquidDrift 22s ease-in-out infinite alternate-reverse}
+.liquid-blob.c{width:36vw;height:36vw;max-width:420px;max-height:420px;left:28%;bottom:8%;background:radial-gradient(circle at 50% 50%,#ffffff88,transparent 65%);animation:liquidPulse 12s ease-in-out infinite}
+.liquid-sheen{position:absolute;inset:0;background:linear-gradient(120deg,transparent 20%,rgba(255,255,255,.14) 48%,transparent 70%);opacity:.55;animation:liquidSheen 10s ease-in-out infinite;pointer-events:none}
+.liquid-content{position:relative;z-index:1;width:min(52rem,100%);text-align:left;color:#F5F8F5;animation:liquidRise .9s ease both}
+.liquid-brand{font-family:Fraunces,Georgia,serif;font-size:clamp(2.8rem,8vw,4.6rem);font-weight:700;letter-spacing:-.03em;line-height:.95;margin:0 0 1rem;text-shadow:0 1px 0 rgba(22,33,28,.12)}
+.liquid-content h1{font-family:Fraunces,Georgia,serif;font-size:clamp(1.35rem,3.4vw,1.85rem);font-weight:500;letter-spacing:-.01em;max-width:22ch;margin:0 0 .7rem;color:#F7FAF7}
+.liquid-content .lead{font-size:1.05rem;line-height:1.55;max-width:34rem;color:rgba(245,248,245,.88);margin:0 0 1.4rem}
+.liquid-cta{display:flex;flex-wrap:wrap;gap:.55rem;margin:0 0 1rem}
+.liquid-cta .btn{backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-color:rgba(255,255,255,.35);box-shadow:none}
+.liquid-cta .btn.primary{background:rgba(255,255,255,.92);color:var(--pine-deep);border-color:transparent}
+.liquid-cta .btn.primary:hover{background:#fff}
+.liquid-cta .btn.glass{background:rgba(255,255,255,.14);color:#fff}
+.liquid-cta .btn.glass:hover{background:rgba(255,255,255,.24)}
+.liquid-auth{margin-top:.4rem;padding:1rem 1.05rem;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.12);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:14px;max-width:28rem;animation:liquidRise 1.1s .15s ease both}
+@media(max-width:899px){
+ .liquid-content{padding-bottom:4.5rem}
+ #navSignIn{font-size:.78rem;padding:.35rem .55rem;white-space:nowrap}
+ .mode button{padding:.35rem .55rem;font-size:.85rem}
+}
+.liquid-auth .oauth-row{display:flex;flex-direction:column;gap:.45rem}
+.liquid-auth .btn.oauth{justify-content:center;width:100%;background:rgba(255,255,255,.94);color:var(--ink);border-color:transparent}
+.liquid-auth .btn.oauth:hover{background:#fff}
+.liquid-auth .divider{display:flex;align-items:center;gap:.6rem;margin:.75rem 0 .55rem;color:rgba(245,248,245,.7);font-size:.82rem}
+.liquid-auth .divider::before,.liquid-auth .divider::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.28)}
+.liquid-auth label{color:rgba(245,248,245,.78)}
+.liquid-auth input{background:rgba(255,255,255,.9);border-color:transparent}
+.liquid-auth .hint{color:rgba(245,248,245,.72);margin:.55rem 0 0}
+.liquid-auth .muted{color:rgba(245,248,245,.7)}
+@keyframes liquidDrift{0%{transform:translate3d(0,0,0) scale(1);border-radius:42% 58% 55% 45%/48% 42% 58% 52%}50%{transform:translate3d(4%,3%,0) scale(1.06);border-radius:58% 42% 48% 52%/45% 55% 45% 55%}100%{transform:translate3d(-2%,5%,0) scale(1.02);border-radius:48% 52% 42% 58%/52% 48% 58% 42%}}
+@keyframes liquidPulse{0%,100%{transform:scale(1);opacity:.4}50%{transform:scale(1.12);opacity:.65}}
+@keyframes liquidSheen{0%,100%{transform:translateX(-12%)}50%{transform:translateX(10%)}}
+@keyframes liquidRise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.liquid-blob,.liquid-sheen,.liquid-content,.liquid-auth{animation:none!important}}
 .bar{display:grid;grid-template-columns:150px 1fr 44px;align-items:center;gap:.7rem;margin:.45rem 0;font-size:.92rem}
 .bar .track{height:8px;background:var(--fill);border-radius:99px;overflow:hidden}
 .bar .fillb{height:100%;background:var(--pine);border-radius:99px}
@@ -108,34 +149,41 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
 </style>
 <script>window.LS_CONFIG={};</script>
 </head>
-<body>
+<body class="landing-on">
 <header class="top">
  <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 20l6-14 4 8 3-5 5 11z"/><path d="M3 20h18"/></svg>Landscape</div>
  <nav class="nav" aria-label="Sections">
   <button data-go="home" class="on">Start</button><button data-go="search">Search</button><button data-go="results">Parcels</button><button data-go="compare">Compare</button><button data-go="data">Data</button>
  </nav>
  <div class="mode" role="group" aria-label="Mode"><button id="modeBuyer" class="on">Buyer</button><button id="modeAgent">Agent</button></div>
+ <button class="btn ghost sm noprint" id="navSignIn" type="button" style="margin-left:.4rem">Sign in</button>
 </header>
 
 <main class="wrap">
 
-<section id="v-home" class="view on">
- <div class="hero">
-  <div>
-   <h1>Find the home the market isn't showing you.</h1>
-   <p class="lead">Landscape rates every property on how good the deal really is, scores how likely a private owner is to sell, and drafts offers that go beyond the asking price — so first-time and move-up buyers stop overpaying, and agents find deals before they hit the MLS.</p>
-   <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1rem">
-    <button class="btn" data-go="search">Set up my search</button>
-    <button class="btn ghost" id="loadDemo">Try it with demo data</button>
-   </div>
-   <p class="small muted" style="margin-top:.8rem">Works for any US town. Your data stays in this browser until you export it.</p>
-  </div>
-  <div class="dial" id="heroDial"></div>
+<section id="v-home" class="view on liquid">
+ <div class="liquid-stage" aria-hidden="true">
+  <div class="liquid-blob a"></div>
+  <div class="liquid-blob b"></div>
+  <div class="liquid-blob c"></div>
+  <div class="liquid-sheen"></div>
  </div>
- <div class="steps">
-  <div class="card"><h3>1. Describe what you need</h3><p class="small muted">Town, budget, acreage, size of home, must-haves. Same parameters Land Scout uses, plus a few for houses.</p></div>
-  <div class="card"><h3>2. Bring in properties</h3><p class="small muted">Paste listings and town-record parcels (owner, acquisition date, assessed value). Every row gets a deal score and a seller-likelihood score.</p></div>
-  <div class="card"><h3>3. Make a smarter offer</h3><p class="small muted">Compare against market comps, see where the ask is inflated, and pick a creative structure — seller financing, option, lease-purchase, and more.</p></div>
+ <div class="liquid-content">
+  <p class="liquid-brand">Landscape</p>
+  <h1>Off-market land and homes, with the owner already on the page.</h1>
+  <p class="lead">Search private parcels, score who is likely to sell, and draft an offer with comps — then sign in when you are ready for nationwide owner records.</p>
+  <div class="liquid-cta">
+   <button class="btn primary" type="button" data-go="search">Enter the app</button>
+   <button class="btn glass" type="button" id="loadDemo">Try demo data</button>
+  </div>
+  <div class="liquid-auth" id="landingAuth">
+   <div class="oauth-row" id="oauthButtons"></div>
+   <div class="divider">or email a code</div>
+   <div class="row"><div class="field"><label for="land-email">Email</label><input id="land-email" type="email" autocomplete="email" placeholder="you@example.com"></div></div>
+   <div class="row"><div class="field" style="display:flex;align-items:flex-end"><button class="btn glass" id="landSend" type="button" style="width:100%">Email me a sign-in code</button></div></div>
+   <div id="landOtp" style="display:none"><div class="row"><div class="field"><label for="land-code">Code from the email</label><input id="land-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn primary" id="landVerify" type="button" style="width:100%">Sign in</button></div></div></div>
+   <p class="small hint" id="landHint">Private paid search uses your Landscape account. OAuth needs Supabase Auth enabled on the server.</p>
+  </div>
  </div>
 </section>
 
@@ -245,9 +293,11 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
    </div>
    <div class="card" style="margin-top:1rem" id="acctCard">
     <h2>Account &amp; credits</h2>
-    <div id="acctOut"><div class="row"><div class="field"><label>Email</label><input id="acct-email" type="email" autocomplete="email" placeholder="you@example.com"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn" id="acctSend" style="width:100%">Email me a sign-in code</button></div></div>
+    <div id="acctOut">
+     <div class="oauth-row" id="acctOauth" style="display:flex;flex-direction:column;gap:.45rem;margin-bottom:.7rem"></div>
+     <div class="row"><div class="field"><label>Email</label><input id="acct-email" type="email" autocomplete="email" placeholder="you@example.com"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn" id="acctSend" style="width:100%">Email me a sign-in code</button></div></div>
      <div id="otpBox" style="display:none"><div class="row"><div class="field"><label>Code from the email</label><input id="acct-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn" id="acctVerify" style="width:100%">Sign in</button></div></div></div>
-     <p class="small muted" id="acctHint">No password. We email you a 6-digit code; it works for 10 minutes.</p></div>
+     <p class="small muted" id="acctHint">Sign in with Google, GitHub, or Apple via Supabase Auth — or email a 6-digit code (10 minutes).</p></div>
     <div id="acctIn" style="display:none">
      <p class="small">Signed in as <b id="acct-who"></b> · <span id="acct-plan"></span> · <b id="acct-credits"></b> credits <button class="btn ghost small" id="acctOutBtn" type="button">Sign out</button></p>
      <div class="small muted" style="margin:.4rem 0">Pay as you go</div>
@@ -439,13 +489,12 @@ function demo(){
 }
 
 /* ---------- RENDER ---------- */
-function go(v){$$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));$$('[data-go]').forEach(b=>b.classList.toggle('on',b.dataset.go===v));window.scrollTo({top:0});if(v==='results')renderList();if(v==='compare')renderCompare();if(v==='search')fillSearch();if(v==='data')fillData()}
+function go(v){$$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));$$('[data-go]').forEach(b=>b.classList.toggle('on',b.dataset.go===v));document.body.classList.toggle('landing-on',v==='home');window.scrollTo({top:0});if(v==='results')renderList();if(v==='compare')renderCompare();if(v==='search')fillSearch();if(v==='data')fillData()}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)go(b.dataset.go)});
 function setMode(m){S.mode=m;$('#modeBuyer').classList.toggle('on',m==='buyer');$('#modeAgent').classList.toggle('on',m==='agent');save();if($('#v-results').classList.contains('on'))renderList();if($('#v-detail').classList.contains('on')&&cur)renderDetail(cur)}
 $('#modeBuyer').onclick=()=>setMode('buyer');$('#modeAgent').onclick=()=>setMode('agent');
 
 function dialSvg(v,label){const r=54,c=2*Math.PI*r,off=c*(1-v/100);return '<svg viewBox="0 0 140 140"><circle cx="70" cy="70" r="'+r+'" fill="none" stroke="var(--fill)" stroke-width="12"/><circle cx="70" cy="70" r="'+r+'" fill="none" stroke="'+col(v)+'" stroke-width="12" stroke-linecap="round" stroke-dasharray="'+c+'" stroke-dashoffset="'+off+'" transform="rotate(-90 70 70)"/></svg><div class="center"><span class="num">'+v+'</span><span class="small muted">'+label+'</span></div>'}
-$('#heroDial').innerHTML=dialSvg(78,'deal score');
 
 function filtered(){let a=S.parcels.filter(p=>S.src==='all'||(S.src==='off'&&!p.listed)||(S.src==='on'&&p.listed)||(S.src==='short'&&S.shortlist.includes(p.id)));const t=S.search.type;if(t==='land')a=a.filter(p=>!(p.sqft>0));if(t==='home')a=a.filter(p=>p.sqft>0);
  a=a.map(p=>({sc:score(p),p}));const k=S.sort;a.sort((x,y)=>k==='deal'?y.sc.d.total-x.sc.d.total:k==='sell'?y.sc.sl.total-x.sc.sl.total:k==='combo'?y.sc.combo-x.sc.combo:k==='price'?x.sc.d.price-y.sc.d.price:k==='acres'?(y.p.acres||0)-(x.p.acres||0):(x.sc.d.price/(x.sc.d.mv.v||x.sc.d.price||1))-(y.sc.d.price/(y.sc.d.mv.v||y.sc.d.price||1)));return a}
@@ -645,26 +694,110 @@ function parseListingsHtml(html,pageUrl){const out=[],seen=new Set();const add=l
 
 // ---- Accounts, credits, nationwide search (hosted app) ----
 let SESSION=null;try{SESSION=JSON.parse(localStorage.getItem('ls_session')||'null')}catch(_){SESSION=null}
-function setSession(sess){SESSION=sess;try{if(sess)localStorage.setItem('ls_session',JSON.stringify(sess));else localStorage.removeItem('ls_session')}catch(_){}}
+let AUTH_CFG=null,SB=null;
+function setSession(sess){SESSION=sess;try{if(sess)localStorage.setItem('ls_session',JSON.stringify(sess));else localStorage.removeItem('ls_session')}catch(_){}syncSignInChrome()}
+function syncSignInChrome(){const b=$('#navSignIn');if(!b)return;b.textContent=SESSION?'Account':'Sign in';b.onclick=()=>{if(SESSION)go('data');else{go('home');const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'nearest'})}}
 function hostedOk(){return !/claude\.ai$/.test(location.hostname)&&(location.protocol!=='file:'||NATIVE)&&!!apiUrl()}
-async function initAuth(){if(!hostedOk()){$('#acctCard').querySelector('#acctOut').innerHTML='<p class="small muted">Accounts are available on the hosted app.</p>';return}
+const OAUTH_LABEL={google:'Continue with Google',github:'Continue with GitHub',apple:'Continue with Apple'};
+function oauthButtonHtml(provider,extraClass){const label=OAUTH_LABEL[provider]||('Continue with '+provider);return '<button class="btn oauth '+(extraClass||'')+'" type="button" data-oauth="'+esc(provider)+'">'+esc(label)+'</button>'}
+function paintOauthButtons(){
+  const providers=(AUTH_CFG&&AUTH_CFG.enabled&&AUTH_CFG.providers)||[];
+  const land=$('#oauthButtons'),acct=$('#acctOauth');
+  // Capacitor WebView cannot complete hosted OAuth redirects yet — keep email codes there.
+  if(NATIVE){
+    if(land)land.innerHTML='<p class="small muted">In the iPhone app, sign in with an email code. OAuth works in Safari / the hosted site.</p>';
+    if(acct)acct.innerHTML='';
+    return;
+  }
+  const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'<p class="small muted">OAuth is off until SUPABASE_URL and SUPABASE_ANON_KEY are set in Vercel.</p>';
+  if(land)land.innerHTML=html;
+  if(acct)acct.innerHTML=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'';
+  document.querySelectorAll('[data-oauth]').forEach(btn=>{btn.onclick=()=>startOauth(btn.dataset.oauth)});
+}
+function supabaseLib(){return window.supabase||null}
+function getSupabase(){
+  if(SB)return SB;
+  const lib=supabaseLib();
+  if(!lib||!AUTH_CFG||!AUTH_CFG.enabled)return null;
+  // Own the PKCE exchange ourselves — detectSessionInUrl would consume the code first.
+  SB=lib.createClient(AUTH_CFG.url,AUTH_CFG.anonKey,{auth:{detectSessionInUrl:false,persistSession:true,flowType:'pkce'}});
+  return SB;
+}
+async function finishOauthSession(accessToken){
+  const j=await api({action:'login_oauth',access_token:accessToken});
+  setSession({token:j.token,email:j.me.email});
+  toast('Signed in');
+  renderAcct();
+  resumeJob();
+  go('search');
+}
+async function startOauth(provider){
+  if(NATIVE){toast('Use email sign-in in the iPhone app for now');return}
+  if(!hostedOk()){toast('OAuth needs the hosted app');return}
+  if(!AUTH_CFG||!AUTH_CFG.enabled){toast('Add SUPABASE_URL and SUPABASE_ANON_KEY in Vercel, enable the provider in Supabase Auth, then redeploy');return}
+  const client=getSupabase();
+  if(!client){toast('Supabase client failed to load — refresh and try again');return}
+  const redirectTo=location.origin+location.pathname.replace(/\/?$/,'/')+'?auth=callback';
+  const {error}=await client.auth.signInWithOAuth({provider,options:{redirectTo,skipBrowserRedirect:false}});
+  if(error)toast(error.message||'OAuth could not start');
+}
+async function handleOauthReturn(){
+  const q=new URLSearchParams(location.search);
+  const code=q.get('code');
+  const isCb=q.get('auth')==='callback'||!!code||/#access_token=/.test(location.hash);
+  if(!isCb)return false;
+  if(NATIVE){toast('OAuth callbacks are not wired in the iPhone app yet — use email sign-in');history.replaceState(null,'',location.pathname);return true}
+  if(!AUTH_CFG||!AUTH_CFG.enabled){toast('OAuth callback received, but Supabase Auth is not configured on the server');return true}
+  const client=getSupabase();
+  if(!client){toast('Supabase client failed to load');return true}
+  try{
+    if(code){
+      const {data,error}=await client.auth.exchangeCodeForSession(code);
+      if(error)throw error;
+      if(!(data&&data.session&&data.session.access_token))throw new Error('No OAuth session after code exchange');
+      await finishOauthSession(data.session.access_token);
+    }else if(/#access_token=/.test(location.hash)){
+      const hash=new URLSearchParams(location.hash.replace(/^#/,''));
+      const access=hash.get('access_token');
+      if(!access)throw new Error('No access token in OAuth redirect');
+      await finishOauthSession(access);
+    }else{
+      throw new Error('OAuth callback missing authorization code');
+    }
+  }catch(e){toast(e.message||'OAuth sign-in failed')}
+  history.replaceState(null,'',location.pathname);
+  return true;
+}
+async function initAuth(){if(!hostedOk()){const out=$('#acctCard')&&$('#acctCard').querySelector('#acctOut');if(out)out.innerHTML='<p class="small muted">Accounts are available on the hosted app.</p>';const land=$('#landHint');if(land)land.textContent='Accounts are available on the hosted app.';return}
+ try{AUTH_CFG=await api({action:'auth_config'})}catch(_){AUTH_CFG={enabled:false,providers:[]}}
+ paintOauthButtons();
+ await handleOauthReturn();
  renderAcct();setTimeout(resumeJob,500);
+ if(SESSION&&document.body.classList.contains('landing-on'))go('search');
  const q=new URLSearchParams(location.search);if(q.get('paid')){toast('Payment received — credits will show in a moment');setTimeout(renderAcct,4000);if(q.get('native')){const b=document.createElement('div');b.className='card';b.style.cssText='position:fixed;left:1rem;right:1rem;bottom:5rem;z-index:50;text-align:center';b.innerHTML='<p><b>Payment received.</b></p><a class="btn" href="landscape://paid">Back to the Landscape app</a>';document.body.appendChild(b)}history.replaceState(null,'',location.pathname)}
  if(NATIVE&&CAP('App')){CAP('App').addListener('appUrlOpen',e=>handleAppUrl(e&&e.url));CAP('App').getLaunchUrl&&CAP('App').getLaunchUrl().then(r=>r&&r.url&&handleAppUrl(r.url)).catch(()=>{})}}
 function handleAppUrl(url){if(url&&/paid/.test(url)){toast('Payment received — credits will show in a moment');setTimeout(renderAcct,4000)}}
 async function openExternal(url){const B=CAP('Browser');if(NATIVE&&B){await B.open({url,presentationStyle:'popover'})}else location.href=url}
-async function renderAcct(){const inn=$('#acctIn'),out=$('#acctOut');if(!SESSION){inn.style.display='none';out.style.display='';cpill('Sign in to see credits','');$('#usageCard').style.display='none';return}
+async function renderAcct(){const inn=$('#acctIn'),out=$('#acctOut');syncSignInChrome();if(!SESSION){inn.style.display='none';out.style.display='';cpill('Sign in to see credits','');$('#usageCard').style.display='none';return}
  inn.style.display='';out.style.display='none';$('#acct-who').textContent=SESSION.email;
  try{const me=await api({action:'me'});$('#acct-plan').textContent=me.plan==='free'?'Pay as you go':me.plan[0].toUpperCase()+me.plan.slice(1)+' plan';$('#acct-credits').textContent=me.owner?'Unlimited':me.credits;$('#acctPortal').style.display=me.has_subscription?'':'none';cpill((me.owner?'Unlimited':me.credits)+' credits',me.credits>0||me.owner?'ok':'warn');if(me.owner){$('#usageCard').style.display='';loadUsage()}}
  catch(e){if(/sign in/i.test(e.message)){setSession(null);renderAcct();toast('Your session ended — sign in again')}else $('#acctStatus').textContent=e.message}}
 function cpill(t,tone){const e=$('#creditPill');e.textContent=t;e.style.background=tone==='ok'?'#d9f2e1':tone==='warn'?'#fff0c2':'var(--line,#eee)'}
-async function sendLink(){const email=$('#acct-email').value.trim();if(!email){toast('Enter your email');return}const btn=$('#acctSend');btn.disabled=true;
- try{const j=await api({action:'login_start',email});$('#otpBox').style.display='';$('#acct-code').focus();
-  if(j.dev_code){$('#acct-code').value=j.dev_code;$('#acctHint').textContent='Email sending is not set up yet (add RESEND_API_KEY in Vercel). As the owner, your code was filled in for you.'}
-  else $('#acctHint').textContent='Code sent to '+email+'. Check spam if it takes more than a minute.';toast('Check your email')}
- catch(e){toast(e.message)}finally{btn.disabled=false}}
-async function verifyCode(){const email=$('#acct-email').value.trim(),code=$('#acct-code').value.trim();if(!code){toast('Enter the code');return}
- try{const j=await api({action:'login_verify',email,code});setSession({token:j.token,email:j.me.email});toast('Signed in');renderAcct();resumeJob()}catch(e){toast(e.message)}}
+async function sendLinkFrom(emailEl,hintEl,otpEl,codeEl){const email=(emailEl&&emailEl.value||'').trim();if(!email){toast('Enter your email');return}const btn=$('#acctSend');const landBtn=$('#landSend');if(btn)btn.disabled=true;if(landBtn)landBtn.disabled=true;
+ try{const j=await api({action:'login_start',email});if(otpEl)otpEl.style.display='';if(codeEl)codeEl.focus();
+  const hint=j.dev_code?'Email sending is not set up yet (add RESEND_API_KEY in Vercel). As the owner, your code was filled in for you.':'Code sent to '+email+'. Check spam if it takes more than a minute.';
+  if(j.dev_code&&codeEl)codeEl.value=j.dev_code;
+  if(hintEl)hintEl.textContent=hint;
+  if($('#acctHint')&&hintEl!==$('#acctHint'))$('#acctHint').textContent=hint;
+  if($('#landHint')&&hintEl!==$('#landHint'))$('#landHint').textContent=hint;
+  toast('Check your email')}
+ catch(e){toast(e.message)}finally{if(btn)btn.disabled=false;if(landBtn)landBtn.disabled=false}}
+async function sendLink(){return sendLinkFrom($('#acct-email'),$('#acctHint'),$('#otpBox'),$('#acct-code'))}
+async function sendLinkLanding(){return sendLinkFrom($('#land-email'),$('#landHint'),$('#landOtp'),$('#land-code'))}
+async function verifyCodeFrom(emailEl,codeEl){const email=(emailEl&&emailEl.value||'').trim(),code=(codeEl&&codeEl.value||'').trim();if(!code){toast('Enter the code');return}
+ try{const j=await api({action:'login_verify',email,code});setSession({token:j.token,email:j.me.email});toast('Signed in');renderAcct();resumeJob();go('search')}catch(e){toast(e.message)}}
+async function verifyCode(){return verifyCodeFrom($('#acct-email'),$('#acct-code'))}
+async function verifyCodeLanding(){return verifyCodeFrom($('#land-email')||$('#acct-email'),$('#land-code'))}
 async function buy(sku){try{$('#acctStatus').textContent='Opening checkout…';const j=await api({action:'checkout',sku,native:NATIVE?1:0});await openExternal(j.url);$('#acctStatus').textContent=NATIVE?'Finish paying in the browser, then come back here.':''}catch(e){$('#acctStatus').textContent=e.message}}
 function nationParams(){const st=$('#n-state').value.trim().toUpperCase(),county=$('#n-county').value.trim(),city=$('#n-city').value.trim(),zip=$('#n-zip').value.trim();
  if(!st){toast('Enter a state');return null}if(!county&&!city&&!zip){toast('Enter a county, a town or a ZIP code');return null}
@@ -689,7 +822,7 @@ $('#previewNation').onclick=previewNation;$('#covLink').onclick=showCoverage;
 
 async function loadHealth(){const el=$('#connOut');if(!el)return;try{const u=apiUrl();if(!u)throw new Error('no server address');const hdr={};if(SESSION&&SESSION.token)hdr.Authorization='Bearer '+SESSION.token;const r=await fetch(u.replace(/\/landscape$/,'/health'),{headers:hdr});const h=await r.json();const c=h.connections||{};const dot=ok=>'<span style="color:'+(ok?'#1f7a3a':'#b00020')+'">&#9679;</span> ';
   const line=(name,x)=>'<div>'+dot(x&&x.ok)+'<b>'+name+':</b> '+(x&&x.ok?'connected'+(x.account?' as <b>'+esc(x.account)+'</b>':'')+(x.plan?' ('+esc(x.plan)+' plan)':'')+(x.note?' — '+esc(x.note):'')+(x.host?' <span class="muted">('+esc(x.host)+')</span>':'')+(x.mode?' — '+esc(x.mode)+' mode'+(x.webhook?', webhook set':', <span style="color:#b00020">webhook secret missing</span>'):'')+(x.from?' — from '+esc(x.from):''):'not connected'+(x&&x.why?' — '+esc(x.why):''))+'</div>';
-  el.innerHTML='<div><b>Connections</b> <span class="muted">('+esc(h.env||'')+(h.build&&h.build.commit?' · build '+esc(h.build.commit)+(h.build.branch?' on '+esc(h.build.branch):''):'')+(h.build&&h.build.repo?' · from GitHub '+esc(h.build.repo):'')+')</span></div>'+line('Database',c.database)+line('Apify records source',c.apify)+line('Sign-in email (Resend)',c.email)+line('Stripe payments',c.stripe)+line('Claude (Anthropic)',c.anthropic)+'<div>'+dot(h.nationwide&&h.nationwide.ok)+'<b>Nationwide search:</b> '+(h.nationwide&&h.nationwide.ok?'on':'off'+(h.nationwide&&h.nationwide.why?' — '+esc(h.nationwide.why):''))+'</div>'}catch(e){el.textContent='Could not check connections: '+e.message}}
+  el.innerHTML='<div><b>Connections</b> <span class="muted">('+esc(h.env||'')+(h.build&&h.build.commit?' · build '+esc(h.build.commit)+(h.build.branch?' on '+esc(h.build.branch):''):'')+(h.build&&h.build.repo?' · from GitHub '+esc(h.build.repo):'')+')</span></div>'+line('Database',c.database)+line('Apify records source',c.apify)+line('Sign-in email (Resend)',c.email)+line('Supabase OAuth',c.supabase_auth)+line('Stripe payments',c.stripe)+line('Claude (Anthropic)',c.anthropic)+'<div>'+dot(h.nationwide&&h.nationwide.ok)+'<b>Nationwide search:</b> '+(h.nationwide&&h.nationwide.ok?'on':'off'+(h.nationwide&&h.nationwide.why?' — '+esc(h.nationwide.why):''))+'</div>'}catch(e){el.textContent='Could not check connections: '+e.message}}
 async function loadUsage(){loadHealth();const out=$('#usageOut');try{const u=await api({action:'usage'});const $$=n=>'$'+(+n).toFixed(2);const pct=u.budget.monthly?Math.min(100,Math.round(100*u.month.usd/u.budget.monthly)):0;
   out.innerHTML='<div class="row"><div><b>Environment:</b> '+esc(u.env)+' · <b>Nationwide search:</b> '+(u.enabled.ok?'<span style="color:#1f7a3a">on</span>':'<span style="color:#b00020">off</span> — '+esc(u.enabled.why||''))+'</div></div>'
    +'<div style="margin:.5rem 0"><b>This month:</b> '+$$(u.month.usd)+(u.budget.monthly?' of '+$$(u.budget.monthly)+' budget':' (no budget set)')+' · '+u.month.calls+' calls · running now: '+u.running+'<div style="height:8px;background:var(--line,#eee);border-radius:4px;margin-top:.3rem"><div style="height:8px;width:'+pct+'%;background:'+(pct>80?'#b00020':'#1f7a3a')+';border-radius:4px"></div></div></div>'
@@ -698,7 +831,10 @@ async function loadUsage(){loadHealth();const out=$('#usageOut');try{const u=awa
    +(u.top_users.length?'<p style="margin:.5rem 0 0"><b>Top users this month:</b> '+u.top_users.map(t=>esc(t.email)+' ('+$$(t.usd)+')').join(', ')+'</p>':'')
    +'<p class="muted" style="margin-top:.5rem">Per-plan limits — searches/day: free '+u.limits.free.searches_per_day+', starter '+u.limits.starter.searches_per_day+', pro '+u.limits.pro.searches_per_day+', max '+u.limits.max.searches_per_day+'. One search at a time per account. Costs are estimates ($'+u.cost.export_row+'/record, $'+u.cost.lookup_row+'/lookup); the hard stop is the monthly spending limit in your Apify account.</p>'}catch(e){out.textContent=e.message}}
 $('#usageRefresh').onclick=loadUsage;
-$('#findNation').onclick=findNation;$('#acctSend').onclick=sendLink;$('#acctVerify').onclick=verifyCode;$('#acct-code').addEventListener('keydown',e=>{if(e.key==='Enter')verifyCode()});$('#acctOutBtn').onclick=async()=>{try{await api({action:'logout'})}catch(_){}setSession(null);renderAcct()};
+$('#findNation').onclick=findNation;$('#acctSend').onclick=sendLink;$('#acctVerify').onclick=verifyCode;$('#acct-code').addEventListener('keydown',e=>{if(e.key==='Enter')verifyCode()});
+const landSend=$('#landSend'),landVerify=$('#landVerify'),landCode=$('#land-code');
+if(landSend)landSend.onclick=sendLinkLanding;if(landVerify)landVerify.onclick=verifyCodeLanding;if(landCode)landCode.addEventListener('keydown',e=>{if(e.key==='Enter')verifyCodeLanding()});
+$('#acctOutBtn').onclick=async()=>{try{await api({action:'logout'})}catch(_){}try{const c=getSupabase();if(c)await c.auth.signOut()}catch(_){}setSession(null);renderAcct();go('home')};
 $('#acctPortal').onclick=async()=>{try{const j=await api({action:'portal'});await openExternal(j.url)}catch(e){$('#acctStatus').textContent=e.message}};
 document.querySelectorAll('.buy').forEach(b=>b.onclick=()=>buy(b.dataset.sku));
 setTimeout(initAuth,0);
@@ -707,8 +843,8 @@ if('serviceWorker' in navigator&&location.protocol==='https:'&&!/claude\.ai$/.te
 $('#pullGranit').onclick=pullGranit;$('#pullVgsi').onclick=pullVgsi;$('#pullListings').onclick=pullListings;
 $('#l-api').onchange=e=>{S.api=e.target.value.trim();save()};
 
-setMode(S.mode);fillSearch();fillForm(null);
-if(S.parcels.length)go('results');
+setMode(S.mode);fillSearch();fillForm(null);syncSignInChrome();
+if(S.parcels.length)go('results');else go('home');
 })();
 </script>
 </body>
