@@ -67,7 +67,7 @@ body.landing-on .wrap{max-width:none;padding:0;margin:0}
 .liquid-blob.b{width:48vw;height:48vw;max-width:560px;max-height:560px;right:-10%;bottom:-12%;background:radial-gradient(circle at 40% 40%,#C98F1F55,transparent 60%),radial-gradient(circle at 70% 30%,#F1F4EF,transparent 50%);animation:liquidDrift 22s ease-in-out infinite alternate-reverse}
 .liquid-blob.c{width:36vw;height:36vw;max-width:420px;max-height:420px;left:28%;bottom:8%;background:radial-gradient(circle at 50% 50%,#ffffff88,transparent 65%);animation:liquidPulse 12s ease-in-out infinite}
 .liquid-sheen{position:absolute;inset:0;background:linear-gradient(120deg,transparent 20%,rgba(255,255,255,.14) 48%,transparent 70%);opacity:.55;animation:liquidSheen 10s ease-in-out infinite;pointer-events:none}
-.liquid-content{position:relative;z-index:1;width:min(40rem,100%);text-align:left;color:#F5F8F5;animation:liquidRise .9s ease both}
+.liquid-content{position:relative;z-index:1;width:min(52rem,100%);text-align:left;color:#F5F8F5;animation:liquidRise .9s ease both}
 .liquid-brand{font-family:Fraunces,Georgia,serif;font-size:clamp(2.8rem,8vw,4.6rem);font-weight:700;letter-spacing:-.03em;line-height:.95;margin:0 0 1rem;text-shadow:0 1px 0 rgba(22,33,28,.12)}
 .liquid-content h1{font-family:Fraunces,Georgia,serif;font-size:clamp(1.35rem,3.4vw,1.85rem);font-weight:500;letter-spacing:-.01em;max-width:22ch;margin:0 0 .7rem;color:#F7FAF7}
 .liquid-content .lead{font-size:1.05rem;line-height:1.55;max-width:34rem;color:rgba(245,248,245,.88);margin:0 0 1.4rem}
@@ -78,6 +78,11 @@ body.landing-on .wrap{max-width:none;padding:0;margin:0}
 .liquid-cta .btn.glass{background:rgba(255,255,255,.14);color:#fff}
 .liquid-cta .btn.glass:hover{background:rgba(255,255,255,.24)}
 .liquid-auth{margin-top:.4rem;padding:1rem 1.05rem;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.12);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:14px;max-width:28rem;animation:liquidRise 1.1s .15s ease both}
+@media(max-width:899px){
+ .liquid-content{padding-bottom:4.5rem}
+ #navSignIn{font-size:.78rem;padding:.35rem .55rem;white-space:nowrap}
+ .mode button{padding:.35rem .55rem;font-size:.85rem}
+}
 .liquid-auth .oauth-row{display:flex;flex-direction:column;gap:.45rem}
 .liquid-auth .btn.oauth{justify-content:center;width:100%;background:rgba(255,255,255,.94);color:var(--ink);border-color:transparent}
 .liquid-auth .btn.oauth:hover{background:#fff}
@@ -144,7 +149,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
 </style>
 <script>window.LS_CONFIG={};</script>
 </head>
-<body>
+<body class="landing-on">
 <header class="top">
  <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 20l6-14 4 8 3-5 5 11z"/><path d="M3 20h18"/></svg>Landscape</div>
  <nav class="nav" aria-label="Sections">
