@@ -232,20 +232,12 @@ Rules:
 - If data is thin, say what is missing and what to verify with the town, title, or attorney.
 - You are not a lawyer, realtor, or tax advisor; flag when counsel is needed.`;
 
-function parcelContext(b) {
+function parcelContext(b, { forLetter = false } = {}) {
   const p = b.parcel || {};
   const scores = b.scores || {};
   const of = Array.isArray(b.offers) ? b.offers : [];
-  return {
+  const ctx = {
     mode: b.mode === 'agent' ? 'agent' : 'buyer',
-    settings: {
-      name: (b.settings && b.settings.name) || '',
-      brok: (b.settings && b.settings.brok) || '',
-      phone: (b.settings && b.settings.phone) || '',
-      email: (b.settings && b.settings.email) || '',
-      addr: (b.settings && b.settings.addr) || '',
-      client: (b.settings && b.settings.client) || '',
-    },
     parcel: {
       address: p.address, town: p.town, listed: !!p.listed, ask: p.ask, acres: p.acres, sqft: p.sqft, beds: p.beds,
       assessed_land: p.assessed_land, assessed_total: p.assessed_total, zoning: p.zoning, wetlands: p.wetlands,
@@ -258,13 +250,25 @@ function parcelContext(b) {
       flags: scores.flags || [], market: scores.market || null, price: scores.price || null,
     },
     offers: of.slice(0, 8).map(o => ({ title: o.t || o.title, why: o.why, terms: o.terms })),
-    draft_letter: b.draft_letter || null,
   };
+  // Letter polish needs the sender block already present in the draft; only pass contact fields then.
+  if (forLetter) {
+    ctx.settings = {
+      name: (b.settings && b.settings.name) || '',
+      brok: (b.settings && b.settings.brok) || '',
+      phone: (b.settings && b.settings.phone) || '',
+      email: (b.settings && b.settings.email) || '',
+      addr: (b.settings && b.settings.addr) || '',
+      client: (b.settings && b.settings.client) || '',
+    };
+    ctx.draft_letter = b.draft_letter || null;
+  }
+  return ctx;
 }
 
 async function aiBrief(user, b) {
   await L.guardAi(user);
-  const ctx = parcelContext(b);
+  const ctx = parcelContext(b, { forLetter: false });
   const out = await L.claudeComplete({
     system: AI_SYSTEM,
     maxTokens: 1600,
@@ -285,7 +289,7 @@ ${JSON.stringify(ctx)}`,
 
 async function aiLetter(user, b) {
   await L.guardAi(user);
-  const ctx = parcelContext(b);
+  const ctx = parcelContext(b, { forLetter: true });
   if (!ctx.draft_letter) throw Object.assign(new Error('draft_letter is required'), { status: 400 });
   const out = await L.claudeComplete({
     system: AI_SYSTEM,
