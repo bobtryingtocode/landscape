@@ -10,11 +10,14 @@ create table if not exists profiles (
   stripe_customer_id text,
   stripe_subscription_id text,
   renews_at timestamptz,
+  supabase_user_id text,                        -- Supabase Auth user id when signed in via OAuth
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table profiles add column if not exists supabase_user_id text;
 create index if not exists profiles_sub_idx on profiles (stripe_subscription_id);
 create index if not exists profiles_customer_idx on profiles (stripe_customer_id);
+create unique index if not exists profiles_supabase_uid_idx on profiles (supabase_user_id) where supabase_user_id is not null;
 
 -- Sign-in: a 6-digit code emailed to the address, good for 10 minutes, 5 tries.
 create table if not exists login_codes (

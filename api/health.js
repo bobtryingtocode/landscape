@@ -53,5 +53,10 @@ module.exports = async (req, res) => {
     ? { ok: true, model: owner ? (L.env('ANTHROPIC_MODEL') || 'claude-sonnet-4-5') : undefined }
     : { ok: false, why: 'ANTHROPIC_API_KEY not set — Claude deal briefs, letter polish, and proposals are off.' };
 
+  const auth = L.supabaseAuthConfig();
+  out.connections.supabase_auth = auth.enabled
+    ? { ok: true, providers: auth.providers, host: owner ? (() => { try { return new URL(auth.url).hostname; } catch (_) { return undefined; } })() : undefined }
+    : { ok: false, why: 'SUPABASE_URL / SUPABASE_ANON_KEY not set — OAuth sign-in is off (email codes still work when Resend is set).' };
+
   res.status(out.ok ? 200 : 503).json(out);
 };
