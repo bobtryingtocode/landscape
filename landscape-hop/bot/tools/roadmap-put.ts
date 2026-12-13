@@ -38,11 +38,20 @@ export default defineTool({
     upserted: items.map((i) => i.id),
   }),
   async execute({ items, replaceAll }, ctx) {
+    if (ctx.session.channelId === "github") {
+      return {
+        ok: false,
+        dryRun: false,
+        error:
+          "Roadmap writes are disabled on GitHub review turns. Use the playground as the owner.",
+      };
+    }
     const now = new Date().toISOString();
     const stamped: RoadmapItem[] = items.map((item) => ({
       ...item,
       updatedAt: now,
     }));
+
 
     let nextItems: RoadmapItem[];
     if (replaceAll === true) {
