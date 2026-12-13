@@ -65,6 +65,8 @@ Import this repo, then add these environment variables and redeploy:
 | `APIFY_MONTHLY_BUDGET_USD` | Dollar cap on records-source spend per calendar month (required in production; preview defaults to $10) |
 | `APIFY_DAILY_BUDGET_USD` | Optional daily cap (default: a quarter of the monthly budget) |
 | `FREE_CREDITS` | Optional. Credits a brand-new account starts with (default 0) |
+| `ANTHROPIC_API_KEY` | Anthropic API key for Claude deal briefs and letter polish on the parcel detail page. Create one at console.anthropic.com |
+| `ANTHROPIC_MODEL` | Optional. Claude model id (default `claude-sonnet-4-5`) |
 
 ### 4. Stripe (payments)
 1. Developers → Webhooks → **Add endpoint**: `https://<your app>/api/stripe-webhook`
@@ -82,6 +84,14 @@ Four layers keep the records bill bounded:
 4. **Apify's own limit** — set a monthly spending limit in Apify Console → Settings → Limits as the backstop nothing in this code can override.
 
 Production is off by default: nationwide search only runs on the live site once `NATIONWIDE_ENABLED=true` and a monthly budget are set. Preview deployments (any non-`main` branch, e.g. `dev`) run with the small default budget, which is how to test with a real token safely. The owner sees spend, budget and per-user usage in the app's **Usage & limits** card.
+
+## Claude assist (optional)
+On a parcel’s detail page, signed-in users can:
+
+- **Write brief with Claude** — turns scores, flags, and creative offers into a short action brief
+- **Polish with Claude** — rewrites the off-market outreach letter while keeping the sender and address facts
+
+Add `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) in Vercel, then redeploy. Daily assist caps live in `LIMITS.ai_per_day` in `api/_lib.js` (free 8 → Max 120; owner 400). Calls are logged as `usage_events.kind = 'ai'` for the owner Usage panel.
 
 ## Sign-in
 No passwords. A user enters their email, gets a 6-digit code (10-minute life, 5 tries), and the app keeps a 90-day session. Sessions are revoked by "Sign out" or by deleting rows from `sessions`.

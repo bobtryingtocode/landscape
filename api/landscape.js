@@ -223,6 +223,84 @@ async function portal(user, origin) {
   return { url: s.url };
 }
 
+const AI_SYSTEM = `You are Landscape's deal assistant for land and home buyers and their agents in the United States.
+You help interpret public property records, sell-likelihood signals, and creative offer structures.
+Rules:
+- Stay factual about numbers the user supplies. Do not invent comps, sale prices, owner intent, or legal conclusions.
+- Owner names and mailing addresses are public record and are for purchase inquiries only — never suggest spam marketing lists.
+- Prefer plain, direct language a buyer would mail or say on a call.
+- If data is thin, say what is missing and what to verify with the town, title, or attorney.
+- You are not a lawyer, realtor, or tax advisor; flag when counsel is needed.`;
+
+function parcelContext(b) {
+  const p = b.parcel || {};
+  const scores = b.scores || {};
+  const of = Array.isArray(b.offers) ? b.offers : [];
+  return {
+    mode: b.mode === 'agent' ? 'agent' : 'buyer',
+    settings: {
+      name: (b.settings && b.settings.name) || '',
+      brok: (b.settings && b.settings.brok) || '',
+      phone: (b.settings && b.settings.phone) || '',
+      email: (b.settings && b.settings.email) || '',
+      addr: (b.settings && b.settings.addr) || '',
+      client: (b.settings && b.settings.client) || '',
+    },
+    parcel: {
+      address: p.address, town: p.town, listed: !!p.listed, ask: p.ask, acres: p.acres, sqft: p.sqft, beds: p.beds,
+      assessed_land: p.assessed_land, assessed_total: p.assessed_total, zoning: p.zoning, wetlands: p.wetlands,
+      utilities: p.utilities, road: p.road, conservation: p.conservation, dom: p.dom, owner: p.owner,
+      owner_mail: p.owner_mail, year_acquired: p.year_acquired, price_paid: p.price_paid, how_acquired: p.how_acquired,
+      tax: p.tax, notes: p.notes, land_use: p.land_use,
+    },
+    scores: {
+      deal: scores.deal, sell: scores.sell, combo: scores.combo, deal_why: scores.deal_why || [], sell_why: scores.sell_why || [],
+      flags: scores.flags || [], market: scores.market || null, price: scores.price || null,
+    },
+    offers: of.slice(0, 8).map(o => ({ title: o.t || o.title, why: o.why, terms: o.terms })),
+    draft_letter: b.draft_letter || null,
+  };
+}
+
+async function aiBrief(user, b) {
+  await L.guardAi(user);
+  const ctx = parcelContext(b);
+  const out = await L.claudeComplete({
+    system: AI_SYSTEM,
+    maxTokens: 1600,
+    user: `Write a concise deal brief for this parcel. Use short sections with these exact headings:
+## Snapshot
+## Why they might sell
+## Best approach
+## Risks to verify
+## First move
+
+Ground every recommendation in the JSON below. Prefer one primary offer structure and mention one backup.
+JSON:
+${JSON.stringify(ctx)}`,
+  });
+  await L.recordUsage(user, 'ai', L.COST.ai_call, 1).catch(() => null);
+  return { text: out.text, model: out.model };
+}
+
+async function aiLetter(user, b) {
+  await L.guardAi(user);
+  const ctx = parcelContext(b);
+  if (!ctx.draft_letter) throw Object.assign(new Error('draft_letter is required'), { status: 400 });
+  const out = await L.claudeComplete({
+    system: AI_SYSTEM,
+    maxTokens: 1200,
+    user: `Polish this off-market outreach letter. Keep it one page, warm, and direct. Preserve the sender's name, contact lines, and the property address. Do not invent a purchase price unless the draft already states one. Do not add marketing-list language. Return only the finished letter body as plain text (no markdown fences).
+JSON context:
+${JSON.stringify(ctx)}
+
+Draft letter:
+${ctx.draft_letter}`,
+  });
+  await L.recordUsage(user, 'ai', L.COST.ai_call, 1).catch(() => null);
+  return { text: out.text, model: out.model };
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization'); res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   if (req.method === 'OPTIONS') return res.status(200).end();
@@ -322,6 +400,9 @@ module.exports = async (req, res) => {
         if (!rec) { if (usageId) await L.settleUsage(usageId, L.COST.run_overhead, 0).catch(() => {}); await refund(u, 1, ref).catch(() => {}); const miss = items[0] || {}; return res.status(404).json({ error: miss.error || (miss.status === 'not_covered' ? 'That county is not covered yet. Your credit was returned.' : 'No record found for that address. Your credit was returned.') }); }
         return res.json(rec);
       }
+      // ---- Claude assist (Anthropic): deal brief + letter polish; sign-in + daily AI cap ----
+      case 'ai_brief': { const u = await requireUser(req); return res.json(await aiBrief(u, b)); }
+      case 'ai_letter': { const u = await requireUser(req); return res.json(await aiLetter(u, b)); }
       default: return res.status(400).json({ error: 'unknown action' });
     }
   } catch (e) { return res.status(e.status || 500).json({ error: String(e && e.message || e) }); }

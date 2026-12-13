@@ -14,14 +14,15 @@ const PLANS = {
 };
 // Usage limits per account plan (per calendar day, server time). Credits still cap total volume; these stop bursts.
 const LIMITS = {
-  free:    { searches_per_day: 3,  previews_per_hour: 6,  lookups_per_day: 10 },
-  starter: { searches_per_day: 10, previews_per_hour: 10, lookups_per_day: 30 },
-  pro:     { searches_per_day: 20, previews_per_hour: 15, lookups_per_day: 60 },
-  max:     { searches_per_day: 40, previews_per_hour: 20, lookups_per_day: 120 },
-  owner:   { searches_per_day: 60, previews_per_hour: 30, lookups_per_day: 200 },
+  free:    { searches_per_day: 3,  previews_per_hour: 6,  lookups_per_day: 10,  ai_per_day: 8 },
+  starter: { searches_per_day: 10, previews_per_hour: 10, lookups_per_day: 30,  ai_per_day: 25 },
+  pro:     { searches_per_day: 20, previews_per_hour: 15, lookups_per_day: 60,  ai_per_day: 60 },
+  max:     { searches_per_day: 40, previews_per_hour: 20, lookups_per_day: 120, ai_per_day: 120 },
+  owner:   { searches_per_day: 60, previews_per_hour: 30, lookups_per_day: 200, ai_per_day: 400 },
 };
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
-const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005 };
+// ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
+const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
 const SCHEMA_VERSION = 2;
 
 const env = k => (process.env[k] || '').trim();
@@ -200,6 +201,47 @@ async function guard(user, kind, estimate) {
   // Warn the owner once a day when 80% of the month is gone.
   if (b.monthly > 0 && m.usd + estimate > 0.8 * b.monthly) alertBudget('monthly-80', m.usd, b.monthly).catch(() => {});
 }
+// Claude assist is separate from Apify nationwide budgets — only rate-limits AI calls.
+async function guardAi(user) {
+  if (!env('ANTHROPIC_API_KEY')) {
+    throw Object.assign(new Error(isOwner(user.email)
+      ? 'Claude is not connected yet. Add ANTHROPIC_API_KEY in Vercel → Settings → Environment Variables, then redeploy.'
+      : 'Claude assist is not available right now.'), { status: 503 });
+  }
+  const plan = isOwner(user.email) ? 'owner' : (user.plan || 'free');
+  const lim = LIMITS[plan] || LIMITS.free;
+  const today = await q`select count(*)::int as n from usage_events where user_id = ${user.id} and kind = 'ai' and created_at >= ${startOfDay()}::timestamptz`;
+  if (today[0].n >= lim.ai_per_day) {
+    throw Object.assign(new Error(`Daily Claude limit reached: ${lim.ai_per_day} assists a day on your plan. It resets at midnight UTC.`), { status: 429 });
+  }
+}
+async function claudeComplete({ system, user, maxTokens = 1400 }) {
+  const key = env('ANTHROPIC_API_KEY');
+  if (!key) throw Object.assign(new Error('ANTHROPIC_API_KEY is not set.'), { status: 503 });
+  const model = env('ANTHROPIC_MODEL') || 'claude-sonnet-4-5';
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: 'user', content: user }],
+    }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = (j.error && j.error.message) || `Anthropic ${r.status}`;
+    throw Object.assign(new Error(`Claude request failed: ${msg}`), { status: r.status === 429 ? 429 : 502 });
+  }
+  const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
+  if (!text) throw Object.assign(new Error('Claude returned an empty reply.'), { status: 502 });
+  return { text, model: j.model || model, usage: j.usage || null };
+}
 async function recordUsage(user, kind, cost, records = 0, jobId = null) {
   const rows = await q`insert into usage_events (user_id, kind, job_id, records, cost_usd, env) values (${user ? user.id : null}, ${kind}, ${jobId}, ${records}, ${Number(cost.toFixed(4))}, ${vercelEnv()}) returning id`;
   return rows[0].id;
@@ -271,4 +313,4 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, COST, env, need, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync };
+module.exports = { PLANS, LIMITS, COST, env, need, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, guardAi, claudeComplete, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync };
