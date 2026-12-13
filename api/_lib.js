@@ -14,14 +14,15 @@ const PLANS = {
 };
 // Usage limits per account plan (per calendar day, server time). Credits still cap total volume; these stop bursts.
 const LIMITS = {
-  free:    { searches_per_day: 3,  previews_per_hour: 6,  lookups_per_day: 10 },
-  starter: { searches_per_day: 10, previews_per_hour: 10, lookups_per_day: 30 },
-  pro:     { searches_per_day: 20, previews_per_hour: 15, lookups_per_day: 60 },
-  max:     { searches_per_day: 40, previews_per_hour: 20, lookups_per_day: 120 },
-  owner:   { searches_per_day: 60, previews_per_hour: 30, lookups_per_day: 200 },
+  free:    { searches_per_day: 3,  previews_per_hour: 6,  lookups_per_day: 10,  ai_per_day: 8 },
+  starter: { searches_per_day: 10, previews_per_hour: 10, lookups_per_day: 30,  ai_per_day: 25 },
+  pro:     { searches_per_day: 20, previews_per_hour: 15, lookups_per_day: 60,  ai_per_day: 60 },
+  max:     { searches_per_day: 40, previews_per_hour: 20, lookups_per_day: 120, ai_per_day: 120 },
+  owner:   { searches_per_day: 60, previews_per_hour: 30, lookups_per_day: 200, ai_per_day: 400 },
 };
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
-const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005 };
+// ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
+const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
 const SCHEMA_VERSION = 2;
 
 const env = k => (process.env[k] || '').trim();
@@ -43,7 +44,7 @@ function dbInfo() {
   const provider = /supabase\.(co|com)$/.test(host) ? 'Supabase' : /neon\.tech$/.test(host) ? 'Neon' : 'Postgres';
   const local = /^(localhost|127\.0\.0\.1|)$/.test(host);
   const ca = env('DB_SSL_CA');
-  return { configured: true, provider, host, via: d.key, driver: provider === 'Neon' ? 'neon-http' : 'pg', tls: local ? 'off (local)' : ca ? 'encrypted, certificate verified' : 'encrypted, certificate not verified (add DB_SSL_CA to verify)', pooled: /pooler\.supabase|-pooler\./.test(host) || /:6543\b/.test(d.url) };
+  return { configured: true, provider, host, via: d.key, driver: provider === 'Neon' ? 'neon-http' : 'pg', tls: local ? 'off (local)' : provider === 'Neon' ? 'encrypted, certificate verified (HTTPS)' : ca ? 'encrypted, certificate verified' : 'encrypted, certificate not verified (add DB_SSL_CA to verify)', pooled: /pooler\.supabase|-pooler\./.test(host) || /:6543\b/.test(d.url) };
 }
 function pgClient(url) {
   const { Pool } = require('pg'); const tls = require('tls');
@@ -197,22 +198,27 @@ async function spend(kind, sinceSql) {
   const rows = await q`select coalesce(sum(cost_usd), 0)::float as usd, count(*)::int as n from usage_events where created_at >= ${sinceSql}::timestamptz and (${kind}::text is null or kind = ${kind})`;
   return rows[0];
 }
+// Apify dollar budgets must ignore Claude rows (kind = 'ai') so Anthropic estimates cannot exhaust records caps.
+async function recordsSpend(sinceSql) {
+  const rows = await q`select coalesce(sum(cost_usd), 0)::float as usd, count(*)::int as n from usage_events where created_at >= ${sinceSql}::timestamptz and kind <> 'ai'`;
+  return rows[0];
+}
 const startOfMonth = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(); };
 const startOfDay = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString(); };
 async function usageSummary() {
-  const [m, d] = await Promise.all([spend(null, startOfMonth()), spend(null, startOfDay())]);
+  const [m, d, ai] = await Promise.all([recordsSpend(startOfMonth()), recordsSpend(startOfDay()), spend('ai', startOfMonth())]);
   const b = budgets();
   const running = await q`select count(*)::int as n from searches where status = 'running' and created_at > now() - interval '1 hour'`;
   const byKind = await q`select kind, count(*)::int as n, coalesce(sum(cost_usd),0)::float as usd, coalesce(sum(records),0)::int as records from usage_events where created_at >= ${startOfMonth()}::timestamptz group by kind order by usd desc`;
-  const topUsers = await q`select p.email, count(*)::int as n, coalesce(sum(u.cost_usd),0)::float as usd from usage_events u join profiles p on p.user_id = u.user_id where u.created_at >= ${startOfMonth()}::timestamptz group by p.email order by usd desc limit 10`;
-  return { env: vercelEnv(), enabled: nationwideEnabled(), budget: b, month: { usd: m.usd, calls: m.n }, today: { usd: d.usd, calls: d.n }, running: running[0].n, by_kind: byKind, top_users: topUsers, limits: LIMITS, cost: COST };
+  const topUsers = await q`select p.email, count(*)::int as n, coalesce(sum(u.cost_usd),0)::float as usd from usage_events u join profiles p on p.user_id = u.user_id where u.created_at >= ${startOfMonth()}::timestamptz and u.kind <> 'ai' group by p.email order by usd desc limit 10`;
+  return { env: vercelEnv(), enabled: nationwideEnabled(), budget: b, month: { usd: m.usd, calls: m.n }, today: { usd: d.usd, calls: d.n }, ai_month: { usd: ai.usd, calls: ai.n }, running: running[0].n, by_kind: byKind, top_users: topUsers, limits: LIMITS, cost: COST };
 }
 // Throws a friendly error when a call must not go ahead. `estimate` is the worst-case dollars this call can cost.
 async function guard(user, kind, estimate) {
   const en = nationwideEnabled();
   if (!en.ok) throw Object.assign(new Error(isOwner(user.email) ? en.why : 'Nationwide search is not available right now.'), { status: 503 });
   const b = budgets();
-  const [m, d] = await Promise.all([spend(null, startOfMonth()), spend(null, startOfDay())]);
+  const [m, d] = await Promise.all([recordsSpend(startOfMonth()), recordsSpend(startOfDay())]);
   if (b.monthly > 0 && m.usd + estimate > b.monthly) { await alertBudget('monthly', m.usd, b.monthly).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Monthly data budget reached ($${m.usd.toFixed(2)} of $${b.monthly}). Raise APIFY_MONTHLY_BUDGET_USD to continue.` : 'The records service has reached its monthly limit. Please try again after the 1st, or contact support.'), { status: 503 }); }
   if (b.daily > 0 && d.usd + estimate > b.daily) { await alertBudget('daily', d.usd, b.daily).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Daily data budget reached ($${d.usd.toFixed(2)} of $${b.daily}).` : 'The records service has reached its daily limit. Please try again tomorrow.'), { status: 503 }); }
   const plan = isOwner(user.email) ? 'owner' : (user.plan || 'free'); const lim = LIMITS[plan] || LIMITS.free;
@@ -232,6 +238,47 @@ async function guard(user, kind, estimate) {
   }
   // Warn the owner once a day when 80% of the month is gone.
   if (b.monthly > 0 && m.usd + estimate > 0.8 * b.monthly) alertBudget('monthly-80', m.usd, b.monthly).catch(() => {});
+}
+// Claude assist is separate from Apify nationwide budgets — only rate-limits AI calls.
+async function guardAi(user) {
+  if (!env('ANTHROPIC_API_KEY')) {
+    throw Object.assign(new Error(isOwner(user.email)
+      ? 'Claude is not connected yet. Add ANTHROPIC_API_KEY in Vercel → Settings → Environment Variables, then redeploy.'
+      : 'Claude assist is not available right now.'), { status: 503 });
+  }
+  const plan = isOwner(user.email) ? 'owner' : (user.plan || 'free');
+  const lim = LIMITS[plan] || LIMITS.free;
+  const today = await q`select count(*)::int as n from usage_events where user_id = ${user.id} and kind = 'ai' and created_at >= ${startOfDay()}::timestamptz`;
+  if (today[0].n >= lim.ai_per_day) {
+    throw Object.assign(new Error(`Daily Claude limit reached: ${lim.ai_per_day} assists a day on your plan. It resets at midnight UTC.`), { status: 429 });
+  }
+}
+async function claudeComplete({ system, user, maxTokens = 1400 }) {
+  const key = env('ANTHROPIC_API_KEY');
+  if (!key) throw Object.assign(new Error('ANTHROPIC_API_KEY is not set.'), { status: 503 });
+  const model = env('ANTHROPIC_MODEL') || 'claude-sonnet-4-5';
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: 'user', content: user }],
+    }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = (j.error && j.error.message) || `Anthropic ${r.status}`;
+    throw Object.assign(new Error(`Claude request failed: ${msg}`), { status: r.status === 429 ? 429 : 502 });
+  }
+  const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
+  if (!text) throw Object.assign(new Error('Claude returned an empty reply.'), { status: 502 });
+  return { text, model: j.model || model, usage: j.usage || null };
 }
 async function recordUsage(user, kind, cost, records = 0, jobId = null) {
   const rows = await q`insert into usage_events (user_id, kind, job_id, records, cost_usd, env) values (${user ? user.id : null}, ${kind}, ${jobId}, ${records}, ${Number(cost.toFixed(4))}, ${vercelEnv()}) returning id`;
@@ -304,4 +351,4 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync };
+module.exports = { PLANS, LIMITS, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };
