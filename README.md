@@ -83,6 +83,9 @@ Four layers keep the records bill bounded:
 
 Production is off by default: nationwide search only runs on the live site once `NATIONWIDE_ENABLED=true` and a monthly budget are set. Preview deployments (any non-`main` branch, e.g. `dev`) run with the small default budget, which is how to test with a real token safely. The owner sees spend, budget and per-user usage in the app's **Usage & limits** card.
 
+## Checking connections
+Open `/api/health` on any deployment (for example `https://landscape-henna.vercel.app/api/health`). It answers with a yes/no for each connection — database, Apify (a real round-trip with the token, so a wrong or expired token shows up here), sign-in email, Stripe — plus whether nationwide search is switched on and which GitHub commit is running. It never returns a secret. The same report sits at the top of the owner's **Usage & limits** card in the app, where the owner also sees which Apify account the site is using. The Apify connector inside claude.ai is Claude's own login and cannot be borrowed by a website: the site reaches your Apify account only through `APIFY_TOKEN` in Vercel.
+
 ## Sign-in
 No passwords. A user enters their email, gets a 6-digit code (10-minute life, 5 tries), and the app keeps a 90-day session. Sessions are revoked by "Sign out" or by deleting rows from `sessions`.
 
