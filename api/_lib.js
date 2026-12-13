@@ -165,22 +165,27 @@ async function spend(kind, sinceSql) {
   const rows = await q`select coalesce(sum(cost_usd), 0)::float as usd, count(*)::int as n from usage_events where created_at >= ${sinceSql}::timestamptz and (${kind}::text is null or kind = ${kind})`;
   return rows[0];
 }
+// Apify dollar budgets must ignore Claude rows (kind = 'ai') so Anthropic estimates cannot exhaust records caps.
+async function recordsSpend(sinceSql) {
+  const rows = await q`select coalesce(sum(cost_usd), 0)::float as usd, count(*)::int as n from usage_events where created_at >= ${sinceSql}::timestamptz and kind <> 'ai'`;
+  return rows[0];
+}
 const startOfMonth = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(); };
 const startOfDay = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString(); };
 async function usageSummary() {
-  const [m, d] = await Promise.all([spend(null, startOfMonth()), spend(null, startOfDay())]);
+  const [m, d, ai] = await Promise.all([recordsSpend(startOfMonth()), recordsSpend(startOfDay()), spend('ai', startOfMonth())]);
   const b = budgets();
   const running = await q`select count(*)::int as n from searches where status = 'running' and created_at > now() - interval '1 hour'`;
   const byKind = await q`select kind, count(*)::int as n, coalesce(sum(cost_usd),0)::float as usd, coalesce(sum(records),0)::int as records from usage_events where created_at >= ${startOfMonth()}::timestamptz group by kind order by usd desc`;
-  const topUsers = await q`select p.email, count(*)::int as n, coalesce(sum(u.cost_usd),0)::float as usd from usage_events u join profiles p on p.user_id = u.user_id where u.created_at >= ${startOfMonth()}::timestamptz group by p.email order by usd desc limit 10`;
-  return { env: vercelEnv(), enabled: nationwideEnabled(), budget: b, month: { usd: m.usd, calls: m.n }, today: { usd: d.usd, calls: d.n }, running: running[0].n, by_kind: byKind, top_users: topUsers, limits: LIMITS, cost: COST };
+  const topUsers = await q`select p.email, count(*)::int as n, coalesce(sum(u.cost_usd),0)::float as usd from usage_events u join profiles p on p.user_id = u.user_id where u.created_at >= ${startOfMonth()}::timestamptz and u.kind <> 'ai' group by p.email order by usd desc limit 10`;
+  return { env: vercelEnv(), enabled: nationwideEnabled(), budget: b, month: { usd: m.usd, calls: m.n }, today: { usd: d.usd, calls: d.n }, ai_month: { usd: ai.usd, calls: ai.n }, running: running[0].n, by_kind: byKind, top_users: topUsers, limits: LIMITS, cost: COST };
 }
 // Throws a friendly error when a call must not go ahead. `estimate` is the worst-case dollars this call can cost.
 async function guard(user, kind, estimate) {
   const en = nationwideEnabled();
   if (!en.ok) throw Object.assign(new Error(isOwner(user.email) ? en.why : 'Nationwide search is not available right now.'), { status: 503 });
   const b = budgets();
-  const [m, d] = await Promise.all([spend(null, startOfMonth()), spend(null, startOfDay())]);
+  const [m, d] = await Promise.all([recordsSpend(startOfMonth()), recordsSpend(startOfDay())]);
   if (b.monthly > 0 && m.usd + estimate > b.monthly) { await alertBudget('monthly', m.usd, b.monthly).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Monthly data budget reached ($${m.usd.toFixed(2)} of $${b.monthly}). Raise APIFY_MONTHLY_BUDGET_USD to continue.` : 'The records service has reached its monthly limit. Please try again after the 1st, or contact support.'), { status: 503 }); }
   if (b.daily > 0 && d.usd + estimate > b.daily) { await alertBudget('daily', d.usd, b.daily).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Daily data budget reached ($${d.usd.toFixed(2)} of $${b.daily}).` : 'The records service has reached its daily limit. Please try again tomorrow.'), { status: 503 }); }
   const plan = isOwner(user.email) ? 'owner' : (user.plan || 'free'); const lim = LIMITS[plan] || LIMITS.free;
