@@ -10,14 +10,17 @@ No build step. `index.html` is the whole app; `api/` holds three Vercel serverle
 
 ```
 index.html              the app (single file, works offline for CSV/demo data)
-api/landscape.js        search, assessor lookups, listings, accounts, credits, Stripe checkout
+api/landscape.js        search, assessor lookups, listings, accounts, credits, Stripe, Claude assists
 api/stripe-webhook.js   adds credits after a purchase, refills plans monthly
-api/health.js           connection check: database, Apify, email, Stripe, nationwide switch
+api/health.js           connection check: database, Apify, email, Stripe, Anthropic, nationwide
 api/_lib.js             shared helpers (Postgres via Supabase or Neon, sign-in codes, Stripe, Apify, plan table)
 db/schema.sql           tables and functions — applied automatically on first use
 mobile/                 the iPhone app (Capacitor) — see mobile/README.md
+landscape-hop/          Head of Product Agent SDK bot (Grok)
+landscape-cto/          CTO Agent SDK bot (Grok) — engineering execution
 vercel.json
 ```
+
 
 ## Pricing (set in `api/_lib.js` → `PLANS`)
 
