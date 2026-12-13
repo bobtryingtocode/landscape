@@ -60,9 +60,9 @@ const CAPABILITIES = [
   },
   {
     id: "offers-proposals",
-    label: "Creative offers + Claude brief/letter",
+    label: "Creative offers + Claude brief/letter/proposal",
     status: "shipped",
-    notes: "Rule-based offer structures; Claude ai_brief + ai_letter with plan daily caps.",
+    notes: "Rule-based offer structures; Claude ai_brief, ai_letter, and ai_proposal with plan daily caps.",
   },
   {
     id: "auth-private",

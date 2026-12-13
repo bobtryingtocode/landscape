@@ -305,6 +305,30 @@ ${ctx.draft_letter}`,
   return { text: out.text, model: out.model };
 }
 
+async function aiProposal(user, b) {
+  await L.guardAi(user);
+  const ctx = parcelContext(b, { forLetter: !!b.draft_letter });
+  if (b.draft_letter) ctx.draft_letter = b.draft_letter;
+  const out = await L.claudeComplete({
+    system: AI_SYSTEM,
+    maxTokens: 2000,
+    user: `Write a one-page offer proposal a buyer or agent can paste into a PDF or email. Use these exact headings:
+## Property
+## Market & numbers (only use figures from the JSON; say "unknown" when missing)
+## Why they may sell
+## Recommended offer structure
+## Backup structure
+## Risks & diligence
+## Suggested outreach (short paragraph; optional letter polish if a draft is present)
+
+Do not invent comps, prices, or owner intent. Prefer the strongest offer from the JSON offers list as primary.
+JSON:
+${JSON.stringify(ctx)}`,
+  });
+  await L.recordUsage(user, 'ai', L.COST.ai_call, 1).catch(() => null);
+  return { text: out.text, model: out.model };
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Access-Control-Allow-Headers', 'content-type, authorization'); res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   if (req.method === 'OPTIONS') return res.status(200).end();
@@ -407,6 +431,7 @@ module.exports = async (req, res) => {
       // ---- Claude assist (Anthropic): deal brief + letter polish; sign-in + daily AI cap ----
       case 'ai_brief': { const u = await requireUser(req); return res.json(await aiBrief(u, b)); }
       case 'ai_letter': { const u = await requireUser(req); return res.json(await aiLetter(u, b)); }
+      case 'ai_proposal': { const u = await requireUser(req); return res.json(await aiProposal(u, b)); }
       default: return res.status(400).json({ error: 'unknown action' });
     }
   } catch (e) { return res.status(e.status || 500).json({ error: String(e && e.message || e) }); }
