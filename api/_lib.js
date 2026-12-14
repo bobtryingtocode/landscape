@@ -126,10 +126,14 @@ async function userFromReq(req) {
   const h = req.headers.authorization || req.headers.Authorization || '';
   const token = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
   if (!token || token.length < 20) return null;
-  const rows = await q`select s.user_id, p.email, p.plan from sessions s join profiles p on p.user_id = s.user_id where s.token_hash = ${sha256(token)} and s.expires_at > now()`;
+  const rows = await q`select s.user_id, p.email, p.plan, (p.stripe_subscription_id is not null and p.renews_at < now() and (p.synced_at is null or p.synced_at < now() - interval '1 minute')) as lapsed from sessions s join profiles p on p.user_id = s.user_id where s.token_hash = ${sha256(token)} and s.expires_at > now()`;
   if (!rows.length) return null;
   q`update sessions set last_seen = now() where token_hash = ${sha256(token)}`.catch(() => {});
-  return { id: rows[0].user_id, email: rows[0].email, plan: rows[0].plan };
+  let plan = rows[0].plan;
+  // The paid month has run out: check with Stripe before this request is given the edition's limits, features or
+  // monthly credits, so an ended subscription loses them on every action, not only when the account screen is opened.
+  if (rows[0].lapsed) { const prof = await refreshSubscription(await getProfile({ id: rows[0].user_id })).catch(() => null); if (prof) plan = prof.plan; }
+  return { id: rows[0].user_id, email: rows[0].email, plan };
 }
 async function getProfile(user) {
   const rows = await q`select * from profiles where user_id = ${user.id}`;

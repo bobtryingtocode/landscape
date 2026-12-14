@@ -313,6 +313,19 @@ test('billing', async t => {
     const e = await me(erin); assert.equal(e.plan, 'agent'); assert.equal(e.credits, 100);
   });
 
+  await t.test('an edition that has ended loses its features and monthly credits on the very next action, with no webhook and without opening the account screen', async () => {
+    const gina = await signIn('gina@example.com');
+    await call({ action: 'checkout', sku: 'broker' }, gina); const s = pay(Object.keys(S.sessions).pop());
+    await call({ action: 'checkout_confirm', session_id: s.id }, gina);
+    const body = { parcel: { address: '1 Main St', town: 'Keene' }, scores: {}, offers: [] };
+    assert.equal((await call(Object.assign({ action: 'ai_proposal' }, body), gina)).status, 200);
+    S.subs[s.subscription].status = 'canceled';
+    await L.q`update profiles set renews_at = now() - interval '1 hour', synced_at = now() - interval '1 hour' where email = 'gina@example.com'`;
+    assert.equal((await call(Object.assign({ action: 'ai_proposal' }, body), gina)).status, 402);
+    const row = (await L.q`select plan, credits from profiles where email = 'gina@example.com'`)[0];
+    assert.equal(row.plan, 'free'); assert.equal(row.credits, 0);
+  });
+
   await t.test('the ledger adds up to every balance', async () => {
     const rows = await L.q`select p.email, p.credits, p.purchased, coalesce(sum(l.delta), 0)::int as ledger from profiles p left join credit_ledger l on l.user_id = p.user_id group by p.user_id`;
     for (const r of rows) { assert.equal(r.credits, r.ledger, r.email); assert.ok(r.purchased >= 0 && r.purchased <= r.credits, r.email); }
