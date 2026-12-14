@@ -350,7 +350,7 @@ module.exports = async (req, res) => {
       // ---- free: listings from any public listings page ----
       case 'listings': return res.json({ listings: await listings(b.url) });
       // ---- account ----
-      case 'auth_config': return res.json(L.supabaseAuthConfig());
+      case 'auth_config': return res.json(await L.getSupabaseAuthConfig());
       case 'login_start': return res.json(await L.startLogin(b.email));
       case 'login_verify': { const { token, profile } = await L.verifyLogin(b.email, b.code); return res.json({ token, me: L.publicProfile(profile, { email: profile.email }) }); }
       case 'login_oauth': { const { token, profile } = await L.loginWithSupabase(b.access_token); return res.json({ token, me: L.publicProfile(profile, { email: profile.email }) }); }
