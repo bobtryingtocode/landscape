@@ -10,14 +10,30 @@ create table if not exists profiles (
   stripe_customer_id text,
   stripe_subscription_id text,
   renews_at timestamptz,
-  supabase_user_id text,                        -- Supabase Auth user id when signed in via OAuth
+  auth_user_id uuid,                            -- auth.users.id when signed in via Supabase OAuth
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-alter table profiles add column if not exists supabase_user_id text;
+alter table profiles add column if not exists auth_user_id uuid;
+-- Migrate early OAuth column name if a previous deploy created supabase_user_id (text).
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'profiles' and column_name = 'supabase_user_id'
+  ) then
+    execute $m$
+      update public.profiles
+      set auth_user_id = supabase_user_id::uuid
+      where auth_user_id is null
+        and supabase_user_id is not null
+        and supabase_user_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    $m$;
+  end if;
+end $$;
 create index if not exists profiles_sub_idx on profiles (stripe_subscription_id);
 create index if not exists profiles_customer_idx on profiles (stripe_customer_id);
-create unique index if not exists profiles_supabase_uid_idx on profiles (supabase_user_id) where supabase_user_id is not null;
+create unique index if not exists profiles_auth_user_id_idx on profiles (auth_user_id) where auth_user_id is not null;
 
 -- Sign-in: a 6-digit code emailed to the address, good for 10 minutes, 5 tries.
 create table if not exists login_codes (
@@ -133,7 +149,8 @@ end $$;
 
 -- Supabase only (the roles below exist there, not on Neon): the public schema is reachable over Supabase's REST API
 -- with the public key, so take every table and credit function away from that path. The site's own connection
--- (the postgres role, which owns the tables) is unaffected.
+-- (the postgres role, which owns the tables) is unaffected. Landscape sessions stay in the API's sessions table;
+-- the browser only talks to Supabase Auth (OAuth), never to these tables via the Data API.
 do $$
 declare r record;
 begin
@@ -144,5 +161,14 @@ begin
     for r in select tablename from pg_tables where schemaname = 'public' loop
       execute format('alter table public.%I enable row level security', r.tablename);
     end loop;
+    -- Defense in depth if grants are ever restored: own-row read on profiles via auth.uid() (never user_metadata).
+    -- Sensitive tables (sessions, login_codes, ledgers, …) keep RLS on with no policies = deny for anon/authenticated.
+    if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'profiles' and policyname = 'profiles_select_own') then
+      execute $p$
+        create policy profiles_select_own on public.profiles
+          for select to authenticated
+          using ( (select auth.uid()) = auth_user_id )
+      $p$;
+    end if;
   end if;
 end $$;

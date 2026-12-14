@@ -56,7 +56,7 @@ module.exports = async (req, res) => {
   const auth = L.supabaseAuthConfig();
   out.connections.supabase_auth = auth.enabled
     ? { ok: true, providers: auth.providers, host: owner ? (() => { try { return new URL(auth.url).hostname; } catch (_) { return undefined; } })() : undefined }
-    : { ok: false, why: 'SUPABASE_URL / SUPABASE_ANON_KEY not set — OAuth sign-in is off (email codes still work when Resend is set).' };
+    : { ok: false, why: 'SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) not set — OAuth sign-in is off (email codes still work when Resend is set).' };
 
   res.status(out.ok ? 200 : 503).json(out);
 };
