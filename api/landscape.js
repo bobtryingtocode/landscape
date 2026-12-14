@@ -404,11 +404,11 @@ module.exports = async (req, res) => {
       // ---- free: listings from any public listings page ----
       case 'listings': return res.json({ listings: await listings(b.url) });
       // ---- account ----
+      case 'auth_config': return res.json(await L.supabaseAuthLive());
       case 'login_start': return res.json(await L.startLogin(b.email));
       case 'login_verify': { const { token, profile } = await L.verifyLogin(b.email, b.code); return res.json({ token, me: L.publicProfile(profile, { email: profile.email }) }); }
+      case 'login_oauth': { const { token, profile } = await L.loginWithSupabase(b.access_token); return res.json({ token, me: L.publicProfile(profile, { email: profile.email }) }); }
       case 'logout': await L.logout(req); return res.json({ ok: true });
-      case 'auth_config': { const c = await L.authConfig(); return res.json({ url: c.url, providers: c.providers }); }
-      case 'auth_exchange': { const { token, profile } = await L.exchangeSupabaseToken(b.access_token); return res.json({ token, me: L.publicProfile(profile, { email: profile.email }) }); }
       case 'me': { const u = await requireUser(req); return res.json(L.publicProfile(await L.refreshSubscription(await L.getProfile(u)), u)); }
       case 'plans': return res.json(L.pricing());
       case 'checkout': { const u = await requireUser(req); return res.json(await checkout(u, b.sku, origin, !!b.native)); }

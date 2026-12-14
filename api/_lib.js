@@ -35,7 +35,7 @@ function pricing() {
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 6;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -148,6 +148,82 @@ function publicProfile(p, user) {
     has_subscription: !!p.stripe_subscription_id, has_customer: !!p.stripe_customer_id, owner, limits: LIMITS[owner ? 'owner' : plan] };
 }
 
+async function createSessionForProfile(prof) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  await q`insert into sessions (token_hash, user_id, expires_at) values (${sha256(token)}, ${prof.user_id}, now() + interval '90 days')`;
+  return token;
+}
+
+function supabaseAuthConfig() {
+  // Publishable/anon key only — never read or return service_role / secret keys here (they would reach the browser via auth_config).
+  const url = env('SUPABASE_URL').replace(/\/$/, '');
+  const anonKey = env('SUPABASE_ANON_KEY') || env('SUPABASE_PUBLISHABLE_KEY');
+  const providers = (env('SUPABASE_AUTH_PROVIDERS') || 'google,github,apple')
+    .split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
+  const enabled = !!(url && anonKey);
+  return { enabled, url: enabled ? url : null, anonKey: enabled ? anonKey : null, providers: enabled ? providers : [] };
+}
+
+// The configured list is a wish list; Supabase knows which providers are actually switched on. Offer only those,
+// so nobody is sent to a provider that answers "not enabled". If Supabase cannot be asked, fall back to the list.
+const liveCache = { at: 0, value: null };
+async function supabaseAuthLive() {
+  const cfg = supabaseAuthConfig();
+  if (!cfg.enabled) return cfg;
+  if (liveCache.value && Date.now() - liveCache.at < 5 * 60e3) return Object.assign({}, cfg, liveCache.value);
+  try {
+    const r = await fetch(`${cfg.url}/auth/v1/settings`, { headers: { apikey: cfg.anonKey } });
+    const j = await r.json();
+    if (!r.ok || !j.external) return cfg;
+    const on = cfg.providers.filter(p => j.external[p]);
+    liveCache.at = Date.now(); liveCache.value = { providers: on, configured: cfg.providers, off: cfg.providers.filter(p => !j.external[p]) };
+    return Object.assign({}, cfg, liveCache.value);
+  } catch (_) { return cfg; }
+}
+
+async function loginWithSupabase(accessToken) {
+  const cfg = supabaseAuthConfig();
+  if (!cfg.enabled) throw Object.assign(new Error('Supabase Auth is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in Vercel, enable OAuth providers in Supabase Auth, then redeploy.'), { status: 503 });
+  const token = String(accessToken || '').trim();
+  if (!token || token.length < 20) throw Object.assign(new Error('Missing Supabase access token.'), { status: 400 });
+  const r = await fetch(`${cfg.url}/auth/v1/user`, {
+    headers: { Authorization: `Bearer ${token}`, apikey: cfg.anonKey },
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = body && (body.msg || body.error_description || body.error) || `Supabase Auth rejected the session (${r.status})`;
+    throw Object.assign(new Error(String(msg)), { status: 401 });
+  }
+  // Identity comes from Auth's verified user record — never authorize from user_metadata (user-editable).
+  const email = normEmail(body.email);
+  if (!validEmail(email)) throw Object.assign(new Error('That OAuth account has no email we can use. Allow email access for the provider in Supabase Auth.'), { status: 400 });
+  // Only a provider-verified address may claim an account: that is what makes matching an existing email safe.
+  if (!(body.email_confirmed_at || body.confirmed_at)) throw Object.assign(new Error('That account has no verified email address, so it cannot be used to sign in here.'), { status: 403 });
+  const authUserId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(body.id || ''))
+    ? String(body.id).toLowerCase()
+    : null;
+  let prof = await getOrCreateProfileByEmail(email);
+  if (authUserId) {
+    // Prefer linking by auth.users id when another profile already owns this OAuth subject.
+    const byAuth = await q`select * from profiles where auth_user_id = ${authUserId}::uuid limit 1`;
+    if (byAuth[0] && byAuth[0].user_id !== prof.user_id) {
+      prof = byAuth[0];
+      if (normEmail(prof.email) !== email) {
+        await q`update profiles set email = ${email}, updated_at = now() where user_id = ${prof.user_id}`;
+        const refreshedEmail = await q`select * from profiles where user_id = ${prof.user_id}`;
+        if (refreshedEmail[0]) prof = refreshedEmail[0];
+      }
+    } else {
+      await q`update profiles set auth_user_id = ${authUserId}::uuid, updated_at = now() where user_id = ${prof.user_id}`;
+      const refreshed = await q`select * from profiles where user_id = ${prof.user_id}`;
+      if (refreshed[0]) prof = refreshed[0];
+    }
+  }
+  const sessionToken = await createSessionForProfile(prof);
+  // app_metadata.provider is server-set; used for display only — not for authorization.
+  return { token: sessionToken, profile: prof, provider: (body.app_metadata && body.app_metadata.provider) || 'oauth' };
+}
+
 // Sign-in code: 6 digits, 10 minutes, 5 tries, at most 5 codes per address per hour.
 async function startLogin(email) {
   email = normEmail(email);
@@ -171,57 +247,9 @@ async function verifyLogin(email, code) {
   if (row.attempts >= 5) { await q`update login_codes set used_at = now() where id = ${row.id}`; throw Object.assign(new Error('Too many tries. Request a new code.'), { status: 429 }); }
   if (row.code_hash !== sha256(email + ':' + code)) { await q`update login_codes set attempts = attempts + 1 where id = ${row.id}`; throw Object.assign(new Error('That code is not right. Check the email and try again.'), { status: 400 }); }
   await q`update login_codes set used_at = now() where id = ${row.id}`;
-  return openSession(await getOrCreateProfileByEmail(email));
-}
-async function openSession(prof) {
-  const token = crypto.randomBytes(32).toString('base64url');
-  await q`insert into sessions (token_hash, user_id, expires_at) values (${sha256(token)}, ${prof.user_id}, now() + interval '90 days')`;
-  return { token, profile: prof };
-}
-
-// ---------- Sign in with Google (or any provider) through Supabase Auth ----------
-// Supabase runs the OAuth hand-off and gives the browser a short-lived token; we check that token with Supabase,
-// read the verified email, and open the same 90-day Landscape session an emailed code would. Nothing else changes.
-// The URL and publishable key are public by design (they ship to every browser); the defaults are this project's.
-const SUPABASE_DEFAULT = { url: 'https://glhdrtscwjnfwbzyquii.supabase.co', key: 'sb_publishable_8trlTktUrUBK_5nn3q5EPA_VyO2XpG4' };
-const OAUTH_PROVIDERS = { google: 'Google', apple: 'Apple', azure: 'Microsoft', facebook: 'Facebook', linkedin_oidc: 'LinkedIn', github: 'GitHub' };
-function supabaseAuth() {
-  const url = (env('SUPABASE_URL') || env('NEXT_PUBLIC_SUPABASE_URL') || SUPABASE_DEFAULT.url).replace(/\/$/, '');
-  const key = env('SUPABASE_PUBLISHABLE_KEY') || env('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') || env('SUPABASE_ANON_KEY') || env('NEXT_PUBLIC_SUPABASE_ANON_KEY') || (url === SUPABASE_DEFAULT.url ? SUPABASE_DEFAULT.key : '');
-  return { url, key };
-}
-const authCache = { at: 0, value: null };
-async function authConfig() {
-  // Which sign-in buttons to show: only providers actually switched on in Supabase → Authentication → Providers.
-  if (authCache.value && Date.now() - authCache.at < 5 * 60e3) return authCache.value;
-  const { url, key } = supabaseAuth(); let providers = [], why = '';
-  if (!key) why = 'SUPABASE_PUBLISHABLE_KEY is not set.';
-  else try {
-    const r = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) why = `Supabase answered ${r.status}.`;
-    else providers = Object.keys(OAUTH_PROVIDERS).filter(k => j.external && j.external[k]).map(id => ({ id, name: OAUTH_PROVIDERS[id] }));
-  } catch (e) { why = 'Could not reach Supabase.'; }
-  const value = { url, providers, ok: !why, why: why || undefined };
-  if (!why) { authCache.at = Date.now(); authCache.value = value; }
-  return value;
-}
-async function exchangeSupabaseToken(accessToken) {
-  const t = String(accessToken || '');
-  if (t.length < 20 || t.length > 8192) throw Object.assign(new Error('That sign-in did not complete. Try again.'), { status: 400 });
-  const { url, key } = supabaseAuth();
-  if (!key) throw Object.assign(new Error('Sign-in with Google is not switched on yet.'), { status: 503 });
-  const r = await fetch(`${url}/auth/v1/user`, { headers: { apikey: key, Authorization: `Bearer ${t}` } });
-  const u = await r.json().catch(() => ({}));
-  if (!r.ok || !u || !u.id) throw Object.assign(new Error('That sign-in expired. Try again.'), { status: 401 });
-  const email = normEmail(u.email);
-  // Only a provider-verified address may claim an account: that is what makes it safe to match an existing email.
-  if (!validEmail(email) || !(u.email_confirmed_at || u.confirmed_at)) throw Object.assign(new Error('That account has no verified email address, so it cannot be used to sign in here.'), { status: 403 });
   const prof = await getOrCreateProfileByEmail(email);
-  await q`update profiles set auth_user_id = ${u.id} where user_id = ${prof.user_id} and auth_user_id is distinct from ${u.id}`.catch(() => {});
-  // We keep our own session, so end the Supabase one rather than leave a second live token in the browser's history.
-  fetch(`${url}/auth/v1/logout?scope=local`, { method: 'POST', headers: { apikey: key, Authorization: `Bearer ${t}` } }).catch(() => {});
-  return openSession(prof);
+  const token = await createSessionForProfile(prof);
+  return { token, profile: prof };
 }
 async function logout(req) {
   const h = req.headers.authorization || ''; const token = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
@@ -497,4 +525,4 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, openSession, supabaseAuth, authConfig, exchangeSupabaseToken, stripeMode, ensurePrice, subPeriod, syncSubscription, fulfillSession, refreshSubscription, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };
+module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, supabaseAuthLive, stripeMode, ensurePrice, subPeriod, syncSubscription, fulfillSession, refreshSubscription, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };

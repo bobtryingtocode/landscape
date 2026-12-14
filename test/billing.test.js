@@ -91,7 +91,7 @@ function hook(event, { secret = 'whsec_test' } = {}) {
 }
 async function signIn(email) {
   const tok = 'supabase-access-token-' + email; AUTH.users[tok] = { id: crypto.randomUUID(), email, email_confirmed_at: new Date().toISOString() };
-  const r = await call({ action: 'auth_exchange', access_token: tok }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const r = await call({ action: 'login_oauth', access_token: tok }); assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.token;
 }
 const me = async token => (await call({ action: 'me' }, token)).body;
@@ -107,16 +107,16 @@ test('billing', async t => {
     const r = await call({ action: 'plans' });
     assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '4');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '6');
   });
 
-  await t.test('Google sign-in through Supabase opens a session; an unverified or unknown token does not', async () => {
-    const cfg = await call({ action: 'auth_config' }); assert.deepEqual(cfg.body.providers, [{ id: 'google', name: 'Google' }]);
+  await t.test('Google sign-in through Supabase opens a session and only offers providers that are switched on; an unverified or unknown token is refused', async () => {
+    const cfg = await call({ action: 'auth_config' }); assert.deepEqual(cfg.body.providers, ['google']); assert.deepEqual(cfg.body.off, ['github', 'apple']);
     alice = await signIn('Alice@Example.com'); bob = await signIn('bob@example.com');
     const a = await me(alice); assert.equal(a.email, 'alice@example.com'); assert.equal(a.plan, 'free'); assert.equal(a.credits, 0);
     AUTH.users['unverified-token-0123456789'] = { id: crypto.randomUUID(), email: 'eve@example.com', email_confirmed_at: null };
-    assert.equal((await call({ action: 'auth_exchange', access_token: 'unverified-token-0123456789' })).status, 403);
-    assert.equal((await call({ action: 'auth_exchange', access_token: 'never-issued-token-0123456789' })).status, 401);
+    assert.equal((await call({ action: 'login_oauth', access_token: 'unverified-token-0123456789' })).status, 403);
+    assert.equal((await call({ action: 'login_oauth', access_token: 'never-issued-token-0123456789' })).status, 401);
     assert.equal((await call({ action: 'me' }, 'not-a-real-session-token-000000')).status, 401);
   });
 

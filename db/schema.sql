@@ -6,27 +6,44 @@ create table if not exists profiles (
   user_id uuid primary key default gen_random_uuid(),
   email text not null unique,
   plan text not null default 'free',            -- free | agent | broker | investor
-  credits integer not null default 0,           -- 1 credit = 1 parcel record with owner data (monthly + bought)
+  credits integer not null default 0,           -- 1 credit = 1 parcel record with owner data
   stripe_customer_id text,
   stripe_subscription_id text,
   renews_at timestamptz,
+  auth_user_id uuid,                            -- auth.users.id when signed in via Supabase OAuth
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
--- v4: bought credits (one-time searches) are tracked apart from the monthly allowance so a renewal never wipes them;
--- sign-in with Google links the Supabase Auth user; subscription state mirrors Stripe.
+alter table profiles add column if not exists auth_user_id uuid;
+-- Migrate early OAuth column name if a previous deploy created supabase_user_id (text).
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'profiles' and column_name = 'supabase_user_id'
+  ) then
+    execute $m$
+      update public.profiles
+      set auth_user_id = supabase_user_id::uuid
+      where auth_user_id is null
+        and supabase_user_id is not null
+        and supabase_user_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    $m$;
+  end if;
+end $$;
+-- v6: bought credits (one-time searches) are tracked apart from the monthly allowance so a renewal never wipes them;
+-- subscription state mirrors Stripe.
 --   purchased     the part of credits that never expires (one-time searches)
---   auth_user_id  the Supabase Auth user, when signed in with Google
 --   cancel_at     set when the customer has cancelled at period end
 --   sub_status    Stripe subscription status (active, past_due, ...)
 --   synced_at     last time the subscription was read from Stripe
 alter table profiles add column if not exists purchased integer not null default 0;
-alter table profiles add column if not exists auth_user_id uuid;
 alter table profiles add column if not exists cancel_at timestamptz;
 alter table profiles add column if not exists sub_status text;
 alter table profiles add column if not exists synced_at timestamptz;
 create index if not exists profiles_sub_idx on profiles (stripe_subscription_id);
 create index if not exists profiles_customer_idx on profiles (stripe_customer_id);
+create unique index if not exists profiles_auth_user_id_idx on profiles (auth_user_id) where auth_user_id is not null;
 
 -- Sign-in: a 6-digit code emailed to the address, good for 10 minutes, 5 tries.
 create table if not exists login_codes (
@@ -60,7 +77,7 @@ create table if not exists credit_ledger (
 );
 -- A Stripe event delivered twice must not credit twice.
 create unique index if not exists credit_ledger_ref_unique on credit_ledger (ref) where ref like 'evt_%';
--- v4: the same guarantee for a Checkout session (cs_...), a subscription period (sub:...) and a subscription end (end:...).
+-- v6: the same guarantee for a Checkout session (cs_...), a subscription period (sub:...) and a subscription end (end:...).
 create unique index if not exists credit_ledger_ref_billing_unique on credit_ledger (ref) where ref ~ '^(cs_|sub:|end:)';
 -- from_purchased: how much of a spend came out of bought credits, so a refund can put it back.
 alter table credit_ledger add column if not exists from_purchased integer not null default 0;
@@ -104,7 +121,7 @@ create table if not exists usage_events (
 create index if not exists usage_events_created_idx on usage_events (created_at desc);
 create index if not exists usage_events_user_day_idx on usage_events (user_id, kind, created_at desc);
 
--- Renamed plans (before v4: starter / pro / max), and credits held before v4 by accounts with no plan were all bought.
+-- Renamed plans (before v6: starter / pro / max), and credits held before v6 by accounts with no plan were all bought.
 update profiles set plan = case plan when 'starter' then 'agent' when 'pro' then 'broker' when 'max' then 'investor' else plan end where plan in ('starter', 'pro', 'max');
 update profiles set purchased = credits where plan = 'free' and purchased <> credits;
 
@@ -160,7 +177,8 @@ end $$;
 
 -- Supabase only (the roles below exist there, not on Neon): the public schema is reachable over Supabase's REST API
 -- with the public key, so take every table and credit function away from that path. The site's own connection
--- (the postgres role, which owns the tables) is unaffected.
+-- (the postgres role, which owns the tables) is unaffected. Landscape sessions stay in the API's sessions table;
+-- the browser only talks to Supabase Auth (OAuth), never to these tables via the Data API.
 do $$
 declare r record;
 begin
@@ -171,5 +189,14 @@ begin
     for r in select tablename from pg_tables where schemaname = 'public' loop
       execute format('alter table public.%I enable row level security', r.tablename);
     end loop;
+    -- Defense in depth if grants are ever restored: own-row read on profiles via auth.uid() (never user_metadata).
+    -- Sensitive tables (sessions, login_codes, ledgers, …) keep RLS on with no policies = deny for anon/authenticated.
+    if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'profiles' and policyname = 'profiles_select_own') then
+      execute $p$
+        create policy profiles_select_own on public.profiles
+          for select to authenticated
+          using ( (select auth.uid()) = auth_user_id )
+      $p$;
+    end if;
   end if;
 end $$;

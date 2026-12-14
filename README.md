@@ -90,7 +90,6 @@ Import this repo, then add these environment variables and redeploy:
 | `APIFY_TOKEN` | Apify API token |
 | `STRIPE_SECRET_KEY` | Stripe secret key (`sk_live_…` or `sk_test_…`) |
 | `STRIPE_WEBHOOK_SECRET` | Recommended. From the webhook you create in step 4 (`whsec_…`) |
-| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Optional. Only if sign-in with Google should use a different Supabase project than the built-in one |
 | `APP_URL` | Your app's address, used for checkout return links |
 | `OWNER_EMAILS` | Your own email(s), comma separated — unlimited credits, no charge, sees the Usage & limits panel |
 | `NATIONWIDE_ENABLED` | **Production only.** Must be `true` before nationwide search works on the live site. Preview deployments don't need it |
@@ -99,20 +98,34 @@ Import this repo, then add these environment variables and redeploy:
 | `FREE_CREDITS` | Optional. Credits a brand-new account starts with (default 0) |
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude deal briefs and letter polish on the parcel detail page. Create one at console.anthropic.com |
 | `ANTHROPIC_MODEL` | Optional. Claude model id (default `claude-sonnet-4-5`) |
+| `SUPABASE_URL` | Supabase project URL (Project Settings → API). Required for Google / GitHub / Apple OAuth |
+| `SUPABASE_ANON_KEY` | Supabase anon or publishable key (safe in the browser). Required with `SUPABASE_URL`. Never put `service_role` here |
+| `SUPABASE_PUBLISHABLE_KEY` | Optional alias for the publishable key (`sb_publishable_…`) if you prefer that name over `SUPABASE_ANON_KEY` |
+| `SUPABASE_AUTH_PROVIDERS` | Optional. Comma list of enabled OAuth providers (default `google,github,apple`) |
+
+### 3b. Supabase Auth (OAuth)
+This app is a static `index.html` + Vercel functions (not Next.js), so sessions are Landscape bearer tokens in `localStorage`, not `@supabase/ssr` cookies. The browser uses Supabase Auth only for the OAuth PKCE dance, then the API verifies the access token and creates a row in `sessions`.
+
+1. Supabase → **Authentication → Providers**: turn on Google, GitHub, and/or Apple and paste each provider’s client id/secret (from Google Cloud / GitHub / Apple Developer — not inventable in this repo).
+2. Authentication → **URL configuration**:
+   - **Site URL:** your production origin (e.g. `https://landscape-henna.vercel.app` or your custom domain).
+   - **Redirect URLs:** allow the app origin and previews, e.g.
+     - `https://landscape-henna.vercel.app/**`
+     - `https://landscape-henna.vercel.app/?auth=callback`
+     - `http://localhost:3000/**` (local static serve, if you use one)
+     - `https://*.vercel.app/**` (optional, for Vercel preview deployments)
+3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEY`) in Vercel from Project Settings → API — **anon/publishable only**, never `service_role` — then redeploy.
+4. The landing page and Account card show **Continue with Google / GitHub / Apple**. After OAuth, the app exchanges the Supabase access token for a Landscape session (same 90-day `sessions` table as email codes) and links `profiles.auth_user_id` to `auth.users.id`.
+
+Email 6-digit codes still work when Resend is configured — OAuth is additive.
+
+**Production snippet hook:** if you have a provider-console or dashboard snippet to paste for go-live (client IDs, Apple Services ID, custom redirect allowlist, etc.), apply it in the Supabase / Google / GitHub / Apple consoles — it is not stored in this repo. Leave secrets out of git and chat; set them in those dashboards and in Vercel env.
 
 ### 4. Stripe (payments)
 1. In Stripe → Developers → API keys, copy the **Secret key** and add it in Vercel as `STRIPE_SECRET_KEY`. Redeploy. That alone turns purchases on: the products and prices create themselves in Stripe the first time each one is bought, and a purchase is confirmed the moment the customer returns from checkout.
 2. Recommended (keeps renewals and cancellations up to date the minute they happen, instead of the next time the customer opens the app): Developers → Webhooks → **Add endpoint** `https://<your app>/api/stripe-webhook` with events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET` on Vercel and redeploy.
 
 Start with a test key (`sk_test_…`) and card `4242 4242 4242 4242`; switch to the live key when it all looks right. "Manage subscription" works without any dashboard setup.
-
-### 5. Sign in with Google (Supabase Auth)
-Email codes work on their own. To add a "Continue with Google" button:
-1. Google Cloud Console → APIs & Services → Credentials → **Create OAuth client ID** (type: Web application). Under *Authorized redirect URIs* add `https://<your-supabase-project>.supabase.co/auth/v1/callback`. Copy the client ID and secret.
-2. Supabase → Authentication → **Sign In / Providers** → Google → turn it on and paste the client ID and secret.
-3. Supabase → Authentication → **URL Configuration** → set *Site URL* to your app's address (for example `https://landscape-henna.vercel.app`).
-
-The button appears by itself once Google is switched on — the app asks Supabase which providers are enabled (Apple, Microsoft, Facebook, LinkedIn and GitHub work the same way). Supabase proves who the person is; the app then opens its usual 90-day session for that verified email, so a customer who first signed in with an email code and later uses Google lands in the same account. If the site should use a different Supabase project than the built-in one, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in Vercel.
 
 ## Spending guardrails
 Four layers keep the records bill bounded:
@@ -124,7 +137,7 @@ Four layers keep the records bill bounded:
 Production is off by default: nationwide search only runs on the live site once `NATIONWIDE_ENABLED=true` and a monthly budget are set. Preview deployments (any non-`main` branch, e.g. `dev`) run with the small default budget, which is how to test with a real token safely. The owner sees spend, budget and per-user usage in the app's **Usage & limits** card.
 
 ## Checking connections
-Open `/api/health` on any deployment (for example `https://landscape-henna.vercel.app/api/health`). It answers with a yes/no for each connection — database, Apify (a real round-trip with the token, so a wrong or expired token shows up here), sign-in email, Stripe — plus whether nationwide search is switched on and which GitHub commit is running. It never returns a secret. The same report sits at the top of the owner's **Usage & limits** card in the app, where the owner also sees which Apify account the site is using. The Apify connector inside claude.ai is Claude's own login and cannot be borrowed by a website: the site reaches your Apify account only through `APIFY_TOKEN` in Vercel.
+Open `/api/health` on any deployment (for example `https://landscape-henna.vercel.app/api/health`). It answers with a yes/no for each connection — database, Apify (a real round-trip with the token, so a wrong or expired token shows up here), sign-in email, Supabase OAuth, Stripe — plus whether nationwide search is switched on and which GitHub commit is running. It never returns a secret. The same report sits at the top of the owner's **Usage & limits** card in the app, where the owner also sees which Apify account the site is using. The Apify connector inside claude.ai is Claude's own login and cannot be borrowed by a website: the site reaches your Apify account only through `APIFY_TOKEN` in Vercel.
 
 ## Claude assist (optional)
 On a parcel’s detail page, signed-in users can:
@@ -132,10 +145,15 @@ On a parcel’s detail page, signed-in users can:
 - **Write brief with Claude** — turns scores, flags, and creative offers into a short action brief
 - **Polish with Claude** — rewrites the off-market outreach letter while keeping the sender and address facts
 
-Add `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) in Vercel, then redeploy. Daily assist caps live in `LIMITS.ai_per_day` in `api/_lib.js` (Free 3, Agent 20, Broker 40, Investor 60; owner 400). The full proposal pack is a Broker and Investor feature. Calls are logged as `usage_events.kind = 'ai'` for the owner Usage panel.
+Add `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) in Vercel, then redeploy. Daily assist caps live in `LIMITS.ai_per_day` in `api/_lib.js` (Free 3, Agent 20, Broker 40, Investor 60; owner 400). The proposal pack is part of the Broker and Investor editions. Calls are logged as `usage_events.kind = 'ai'` for the owner Usage panel.
 
 ## Sign-in
-No passwords. A user enters their email, gets a 6-digit code (10-minute life, 5 tries), and the app keeps a 90-day session. With Google switched on in Supabase (setup step 5) there is also a "Continue with Google" button that ends in the same session. Sessions are revoked by "Sign out" or by deleting rows from `sessions`.
+Two paths, same Landscape session:
+
+1. **Supabase OAuth** — Google, GitHub, or Apple (when `SUPABASE_URL` + `SUPABASE_ANON_KEY` are set and the provider is enabled in Supabase Auth).
+2. **Email code** — 6 digits, 10-minute life, 5 tries (Resend).
+
+The app keeps a 90-day session token. Sessions are revoked by "Sign out" or by deleting rows from `sessions`. The liquid landing page is the first viewport; signed-in users skip into the app.
 
 ## How a nationwide search is billed
 A search is a background job. `search_start` reserves the user's credits (20, 40 or 100), starts the Apify run with the user's filters (county / town / ZIP, property type, owner type, absentee, value range) and a spend cap, and records the job in `searches`. The browser then calls `search_poll` every few seconds; when the run finishes the API reads the rows, charges one credit per parcel actually returned, refunds the rest, and stores the mapped parcels on the job so a refreshed page can pick them up. Runs take one to two minutes because the actor reads the county's live feed. Government-owned parcels are always excluded.

@@ -49,14 +49,14 @@ module.exports = async (req, res) => {
   out.budget = L.budgets();
   out.connections.email = L.env('RESEND_API_KEY') ? { ok: true, from: owner ? (L.env('MAIL_FROM') || 'onboarding@resend.dev') : undefined } : { ok: false, why: 'RESEND_API_KEY not set — sign-in emails are off (owner code shows in the app instead).' };
   out.connections.stripe = L.env('STRIPE_SECRET_KEY') ? { ok: true, mode: L.stripeMode(), webhook: !!L.env('STRIPE_WEBHOOK_SECRET') } : { ok: false, why: 'STRIPE_SECRET_KEY not set — purchases are off.' };
-  // Sign in with Google runs through Supabase Auth; this lists the providers switched on there.
-  try {
-    const a = await withTimeout(L.authConfig(), 6000);
-    out.connections.oauth = a.providers.length ? { ok: true, providers: a.providers.map(p => p.name).join(', ') } : { ok: false, why: a.ok ? 'No sign-in provider is switched on in Supabase → Authentication → Providers (turn on Google). Email codes still work.' : `Supabase Auth: ${a.why}` };
-  } catch (e) { out.connections.oauth = { ok: false, why: 'Could not reach Supabase Auth: ' + short(e) }; }
   out.connections.anthropic = L.env('ANTHROPIC_API_KEY')
     ? { ok: true, model: owner ? (L.env('ANTHROPIC_MODEL') || 'claude-sonnet-4-5') : undefined }
     : { ok: false, why: 'ANTHROPIC_API_KEY not set — Claude deal briefs, letter polish, and proposals are off.' };
+
+  const auth = await withTimeout(L.supabaseAuthLive(), 6000).catch(() => L.supabaseAuthConfig());
+  out.connections.supabase_auth = auth.enabled
+    ? { ok: auth.providers.length > 0, providers: auth.providers, why: auth.providers.length ? undefined : `None of ${(auth.configured || []).join(', ')} is switched on in Supabase → Authentication → Sign In / Providers, so no OAuth button is shown.`, not_enabled: auth.off && auth.off.length ? auth.off : undefined, host: owner ? (() => { try { return new URL(auth.url).hostname; } catch (_) { return undefined; } })() : undefined }
+    : { ok: false, why: 'SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) not set — OAuth sign-in is off (email codes still work when Resend is set).' };
 
   res.status(out.ok ? 200 : 503).json(out);
 };
