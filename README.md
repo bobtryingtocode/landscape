@@ -83,7 +83,7 @@ Import this repo, then add these environment variables and redeploy:
 ### 3b. Supabase Auth (OAuth)
 This app is a static `index.html` + Vercel functions (not Next.js), so sessions are Landscape bearer tokens in `localStorage`, not `@supabase/ssr` cookies. The browser uses Supabase Auth only for the OAuth PKCE dance, then the API verifies the access token and creates a row in `sessions`.
 
-1. Supabase → **Authentication → Providers**: turn on Google, GitHub, and/or Apple and paste each provider’s client id/secret (from Google Cloud / GitHub / Apple Developer — not inventable in this repo).
+1. Supabase → **Authentication → Providers**: turn on Google, GitHub, and/or Apple and paste each provider’s client id/secret (from Google Cloud / GitHub / Apple Developer — not inventable in this repo). Until a provider is toggled **on** here, `/auth/v1/authorize` returns `provider is not enabled` and the app will hide that button after probing Auth settings.
 2. Authentication → **URL configuration**:
    - **Site URL:** your production origin (e.g. `https://landscape-henna.vercel.app` or your custom domain).
    - **Redirect URLs:** allow the app origin and previews, e.g.
@@ -91,8 +91,9 @@ This app is a static `index.html` + Vercel functions (not Next.js), so sessions 
      - `https://landscape-henna.vercel.app/?auth=callback`
      - `http://localhost:3000/**` (local static serve, if you use one)
      - `https://*.vercel.app/**` (optional, for Vercel preview deployments)
-3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEY`) in Vercel from Project Settings → API — **anon/publishable only**, never `service_role` — then redeploy.
-4. The landing page and Account card show **Continue with Google / GitHub / Apple**. After OAuth, the app exchanges the Supabase access token for a Landscape session (same 90-day `sessions` table as email codes) and links `profiles.auth_user_id` to `auth.users.id`.
+3. In each provider console, allow Supabase’s callback: `https://<project-ref>.supabase.co/auth/v1/callback` (for this project: `https://glhdrtscwjnfwbzyquii.supabase.co/auth/v1/callback`).
+4. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEY`) in Vercel from Project Settings → API — **anon/publishable only**, never `service_role` — then redeploy.
+5. The landing page and Account card show **Continue with …** only for providers that are live in Auth settings. After OAuth, the app exchanges the Supabase access token for a Landscape session (same 90-day `sessions` table as email codes) and links `profiles.auth_user_id` to `auth.users.id`.
 
 Email 6-digit codes still work when Resend is configured — OAuth is additive.
 

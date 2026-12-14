@@ -143,13 +143,59 @@ function supabaseAuthConfig() {
   const anonKey = env('SUPABASE_ANON_KEY') || env('SUPABASE_PUBLISHABLE_KEY');
   const providers = (env('SUPABASE_AUTH_PROVIDERS') || 'google,github,apple')
     .split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
-  const enabled = !!(url && anonKey);
-  return { enabled, url: enabled ? url : null, anonKey: enabled ? anonKey : null, providers: enabled ? providers : [] };
+  const configured = !!(url && anonKey);
+  return { enabled: configured, configured, url: configured ? url : null, anonKey: configured ? anonKey : null, providers: configured ? providers : [] };
+}
+
+// Probe Auth /settings so we only advertise providers actually enabled in the Supabase project
+// (env SUPABASE_AUTH_PROVIDERS alone is not enough — dashboard toggles must be on with client secrets).
+async function getSupabaseAuthConfig() {
+  const base = supabaseAuthConfig();
+  if (!base.configured) {
+    return {
+      enabled: false,
+      configured: false,
+      url: null,
+      anonKey: null,
+      providers: [],
+      live_providers: [],
+      why: 'SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) not set.',
+    };
+  }
+  let live = [];
+  let settingsError = null;
+  try {
+    const r = await fetch(`${base.url}/auth/v1/settings`, { headers: { apikey: base.anonKey, Authorization: `Bearer ${base.anonKey}` } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) settingsError = (j && (j.msg || j.error_description || j.error)) || `Auth settings ${r.status}`;
+    else {
+      const ext = (j && j.external) || {};
+      live = base.providers.filter(p => !!ext[p]);
+    }
+  } catch (e) {
+    settingsError = String((e && e.message) || e).slice(0, 160);
+  }
+  const enabled = live.length > 0;
+  return {
+    enabled,
+    configured: true,
+    url: base.url,
+    anonKey: base.anonKey,
+    providers: enabled ? live : [],
+    wanted_providers: base.providers,
+    live_providers: live,
+    why: enabled
+      ? undefined
+      : (settingsError
+        ? `Could not read Auth settings: ${settingsError}`
+        : `No OAuth providers enabled in Supabase Auth. In project ${(() => { try { return new URL(base.url).hostname.split('.')[0]; } catch (_) { return ''; } })()}, open Authentication → Sign In / Providers, enable Google (and/or GitHub, Apple) with each provider’s client id/secret, set Site URL + Redirect URLs to your app origin, and ensure each console allows https://…supabase.co/auth/v1/callback.`),
+  };
 }
 
 async function loginWithSupabase(accessToken) {
-  const cfg = supabaseAuthConfig();
-  if (!cfg.enabled) throw Object.assign(new Error('Supabase Auth is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in Vercel, enable OAuth providers in Supabase Auth, then redeploy.'), { status: 503 });
+  const cfg = await getSupabaseAuthConfig();
+  if (!cfg.configured) throw Object.assign(new Error('Supabase Auth is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in Vercel, enable OAuth providers in Supabase Auth, then redeploy.'), { status: 503 });
+  if (!cfg.enabled) throw Object.assign(new Error(cfg.why || 'No OAuth providers are enabled in Supabase Auth yet.'), { status: 503 });
   const token = String(accessToken || '').trim();
   if (!token || token.length < 20) throw Object.assign(new Error('Missing Supabase access token.'), { status: 400 });
   const r = await fetch(`${cfg.url}/auth/v1/user`, {
@@ -407,4 +453,4 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };
+module.exports = { PLANS, LIMITS, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, getSupabaseAuthConfig, loginWithSupabase, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };
