@@ -113,7 +113,7 @@ test('billing', async t => {
   });
 
   await t.test('Google sign-in through Supabase opens a session and only offers providers that are switched on; an unverified or unknown token is refused', async () => {
-    const cfg = await call({ action: 'auth_config' }); assert.deepEqual(cfg.body.providers, ['google']); assert.deepEqual(cfg.body.off, ['github', 'apple']);
+    const cfg = await call({ action: 'auth_config' }); assert.deepEqual(cfg.body.providers, ['google']); assert.deepEqual(cfg.body.wanted_providers, ['google', 'github', 'apple']);
     alice = await signIn('Alice@Example.com'); bob = await signIn('bob@example.com');
     const a = await me(alice); assert.equal(a.email, 'alice@example.com'); assert.equal(a.plan, 'free'); assert.equal(a.credits, 0);
     AUTH.users['unverified-token-0123456789'] = { id: crypto.randomUUID(), email: 'eve@example.com', email_confirmed_at: null };

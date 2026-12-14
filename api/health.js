@@ -53,10 +53,11 @@ module.exports = async (req, res) => {
     ? { ok: true, model: owner ? (L.env('ANTHROPIC_MODEL') || 'claude-sonnet-4-5') : undefined }
     : { ok: false, why: 'ANTHROPIC_API_KEY not set — Claude deal briefs, letter polish, and proposals are off.' };
 
-  const auth = await withTimeout(L.supabaseAuthLive(), 6000).catch(() => L.supabaseAuthConfig());
+  const auth = await L.getSupabaseAuthConfig();
   out.connections.supabase_auth = auth.enabled
-    ? { ok: auth.providers.length > 0, providers: auth.providers, why: auth.providers.length ? undefined : `None of ${(auth.configured || []).join(', ')} is switched on in Supabase → Authentication → Sign In / Providers, so no OAuth button is shown.`, not_enabled: auth.off && auth.off.length ? auth.off : undefined, host: owner ? (() => { try { return new URL(auth.url).hostname; } catch (_) { return undefined; } })() : undefined }
-    : { ok: false, why: 'SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) not set — OAuth sign-in is off (email codes still work when Resend is set).' };
+    ? { ok: true, providers: auth.providers, host: owner ? (() => { try { return new URL(auth.url).hostname; } catch (_) { return undefined; } })() : undefined }
+    : { ok: false, why: auth.why || 'Supabase OAuth is not ready — email codes still work when Resend is set.' };
+  // Env keys alone are not enough for overall health when Auth is the intended sign-in path; keep other connection failures driving out.ok.
 
   res.status(out.ok ? 200 : 503).json(out);
 };

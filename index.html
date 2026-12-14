@@ -724,7 +724,8 @@ function paintOauthButtons(){
     if(acct)acct.innerHTML='';
     return;
   }
-  const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'';
+  const why=(AUTH_CFG&&AUTH_CFG.why)||'OAuth is off until providers are enabled in Supabase Auth (Authentication → Providers) and SUPABASE_URL + SUPABASE_ANON_KEY are set in Vercel.';
+  const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'<p class="small muted">'+esc(why)+'</p>';
   if(land)land.innerHTML=html;
   if(acct)acct.innerHTML=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'';
   document.querySelectorAll('[data-oauth]').forEach(btn=>{btn.onclick=()=>startOauth(btn.dataset.oauth)});
@@ -749,7 +750,7 @@ async function finishOauthSession(accessToken){
 async function startOauth(provider){
   if(NATIVE){toast('Use email sign-in in the iPhone app for now');return}
   if(!hostedOk()){toast('OAuth needs the hosted app');return}
-  if(!AUTH_CFG||!AUTH_CFG.enabled){toast('Add SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in Vercel, enable the provider in Supabase Auth, then redeploy');return}
+  if(!AUTH_CFG||!AUTH_CFG.enabled){toast((AUTH_CFG&&AUTH_CFG.why)||'Enable the provider in Supabase Auth (Authentication → Providers) and ensure SUPABASE_URL + SUPABASE_ANON_KEY are set');return}
   const client=getSupabase();
   if(!client){toast('Supabase client failed to load — refresh and try again');return}
   const redirectTo=location.origin+location.pathname.replace(/\/?$/,'/')+'?auth=callback';
