@@ -23,7 +23,7 @@ const LIMITS = {
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -138,8 +138,9 @@ async function createSessionForProfile(prof) {
 }
 
 function supabaseAuthConfig() {
+  // Publishable/anon key only — never read or return service_role / secret keys here (they would reach the browser via auth_config).
   const url = env('SUPABASE_URL').replace(/\/$/, '');
-  const anonKey = env('SUPABASE_ANON_KEY');
+  const anonKey = env('SUPABASE_ANON_KEY') || env('SUPABASE_PUBLISHABLE_KEY');
   const providers = (env('SUPABASE_AUTH_PROVIDERS') || 'google,github,apple')
     .split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
   const enabled = !!(url && anonKey);
@@ -148,7 +149,7 @@ function supabaseAuthConfig() {
 
 async function loginWithSupabase(accessToken) {
   const cfg = supabaseAuthConfig();
-  if (!cfg.enabled) throw Object.assign(new Error('Supabase Auth is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY in Vercel, enable OAuth providers in Supabase Auth, then redeploy.'), { status: 503 });
+  if (!cfg.enabled) throw Object.assign(new Error('Supabase Auth is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in Vercel, enable OAuth providers in Supabase Auth, then redeploy.'), { status: 503 });
   const token = String(accessToken || '').trim();
   if (!token || token.length < 20) throw Object.assign(new Error('Missing Supabase access token.'), { status: 400 });
   const r = await fetch(`${cfg.url}/auth/v1/user`, {
@@ -159,16 +160,31 @@ async function loginWithSupabase(accessToken) {
     const msg = body && (body.msg || body.error_description || body.error) || `Supabase Auth rejected the session (${r.status})`;
     throw Object.assign(new Error(String(msg)), { status: 401 });
   }
+  // Identity comes from Auth's verified user record — never authorize from user_metadata (user-editable).
   const email = normEmail(body.email);
   if (!validEmail(email)) throw Object.assign(new Error('That OAuth account has no email we can use. Allow email access for the provider in Supabase Auth.'), { status: 400 });
-  const supabaseUserId = String(body.id || '').trim() || null;
+  const authUserId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(body.id || ''))
+    ? String(body.id).toLowerCase()
+    : null;
   let prof = await getOrCreateProfileByEmail(email);
-  if (supabaseUserId) {
-    await q`update profiles set supabase_user_id = ${supabaseUserId}, updated_at = now() where user_id = ${prof.user_id}`;
-    const refreshed = await q`select * from profiles where user_id = ${prof.user_id}`;
-    if (refreshed[0]) prof = refreshed[0];
+  if (authUserId) {
+    // Prefer linking by auth.users id when another profile already owns this OAuth subject.
+    const byAuth = await q`select * from profiles where auth_user_id = ${authUserId}::uuid limit 1`;
+    if (byAuth[0] && byAuth[0].user_id !== prof.user_id) {
+      prof = byAuth[0];
+      if (normEmail(prof.email) !== email) {
+        await q`update profiles set email = ${email}, updated_at = now() where user_id = ${prof.user_id}`;
+        const refreshedEmail = await q`select * from profiles where user_id = ${prof.user_id}`;
+        if (refreshedEmail[0]) prof = refreshedEmail[0];
+      }
+    } else {
+      await q`update profiles set auth_user_id = ${authUserId}::uuid, updated_at = now() where user_id = ${prof.user_id}`;
+      const refreshed = await q`select * from profiles where user_id = ${prof.user_id}`;
+      if (refreshed[0]) prof = refreshed[0];
+    }
   }
   const sessionToken = await createSessionForProfile(prof);
+  // app_metadata.provider is server-set; used for display only — not for authorization.
   return { token: sessionToken, profile: prof, provider: (body.app_metadata && body.app_metadata.provider) || 'oauth' };
 }
 

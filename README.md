@@ -75,17 +75,28 @@ Import this repo, then add these environment variables and redeploy:
 | `FREE_CREDITS` | Optional. Credits a brand-new account starts with (default 0) |
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude deal briefs and letter polish on the parcel detail page. Create one at console.anthropic.com |
 | `ANTHROPIC_MODEL` | Optional. Claude model id (default `claude-sonnet-4-5`) |
-| `SUPABASE_URL` | Supabase project URL (Auth → Project URL). Required for Google / GitHub / Apple OAuth |
-| `SUPABASE_ANON_KEY` | Supabase anon/public key (safe in the browser). Required with `SUPABASE_URL` |
+| `SUPABASE_URL` | Supabase project URL (Project Settings → API). Required for Google / GitHub / Apple OAuth |
+| `SUPABASE_ANON_KEY` | Supabase anon or publishable key (safe in the browser). Required with `SUPABASE_URL`. Never put `service_role` here |
+| `SUPABASE_PUBLISHABLE_KEY` | Optional alias for the publishable key (`sb_publishable_…`) if you prefer that name over `SUPABASE_ANON_KEY` |
 | `SUPABASE_AUTH_PROVIDERS` | Optional. Comma list of enabled OAuth providers (default `google,github,apple`) |
 
 ### 3b. Supabase Auth (OAuth)
-1. Supabase → **Authentication → Providers**: turn on Google, GitHub, and/or Apple and paste each provider’s client id/secret.
-2. Authentication → **URL configuration**: set Site URL to your app (`https://landscape-henna.vercel.app` or your custom domain) and add Redirect URLs for that origin (and any preview URLs you use), e.g. `https://landscape-henna.vercel.app/**`.
-3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` in Vercel (from Supabase → Project Settings → API), then redeploy.
-4. The landing page and Account card show **Continue with Google / GitHub / Apple**. After OAuth, the app exchanges the Supabase access token for a Landscape session (same 90-day sessions table as email codes).
+This app is a static `index.html` + Vercel functions (not Next.js), so sessions are Landscape bearer tokens in `localStorage`, not `@supabase/ssr` cookies. The browser uses Supabase Auth only for the OAuth PKCE dance, then the API verifies the access token and creates a row in `sessions`.
+
+1. Supabase → **Authentication → Providers**: turn on Google, GitHub, and/or Apple and paste each provider’s client id/secret (from Google Cloud / GitHub / Apple Developer — not inventable in this repo).
+2. Authentication → **URL configuration**:
+   - **Site URL:** your production origin (e.g. `https://landscape-henna.vercel.app` or your custom domain).
+   - **Redirect URLs:** allow the app origin and previews, e.g.
+     - `https://landscape-henna.vercel.app/**`
+     - `https://landscape-henna.vercel.app/?auth=callback`
+     - `http://localhost:3000/**` (local static serve, if you use one)
+     - `https://*.vercel.app/**` (optional, for Vercel preview deployments)
+3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEY`) in Vercel from Project Settings → API — **anon/publishable only**, never `service_role` — then redeploy.
+4. The landing page and Account card show **Continue with Google / GitHub / Apple**. After OAuth, the app exchanges the Supabase access token for a Landscape session (same 90-day `sessions` table as email codes) and links `profiles.auth_user_id` to `auth.users.id`.
 
 Email 6-digit codes still work when Resend is configured — OAuth is additive.
+
+**Production snippet hook:** if you have a provider-console or dashboard snippet to paste for go-live (client IDs, Apple Services ID, custom redirect allowlist, etc.), apply it in the Supabase / Google / GitHub / Apple consoles — it is not stored in this repo. Leave secrets out of git and chat; set them in those dashboards and in Vercel env.
 
 ### 4. Stripe (payments)
 1. Developers → Webhooks → **Add endpoint**: `https://<your app>/api/stripe-webhook`
