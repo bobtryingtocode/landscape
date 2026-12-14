@@ -13,7 +13,8 @@ for (const k of ['POSTGRES_URL', 'DATABASE_URL', 'POSTGRES_URL_NON_POOLING', 'DA
 Object.assign(process.env, { SUPABASE_DB_URL: DB, STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', OWNER_EMAILS: 'owner@example.com', APP_URL: 'https://app.test', ANTHROPIC_API_KEY: 'sk-ant-fake', SUPABASE_URL: 'https://auth.test', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', FREE_CREDITS: '' });
 
 // ---------- stand-in for Stripe ----------
-const S = { prices: [], sessions: {}, subs: {}, calls: [], n: 0, failNext: null };
+const S = { prices: [], sessions: {}, subs: {}, invoices: {}, calls: [], n: 0, failNext: null };
+const invoice = status => { const i = { id: `in_test_${++S.n}`, status }; S.invoices[i.id] = i; return i.id; };
 const id = p => `${p}_test_${++S.n}`;
 function unform(body) {
   const out = {};
@@ -30,18 +31,19 @@ function stripeApi(method, path, q, body) {
   if (path === 'prices' && method === 'POST') { const p = { id: id('price'), lookup_key: body.lookup_key, unit_amount: +body.unit_amount, recurring: body.recurring || null, metadata: body.metadata || {} }; S.prices.push(p); return [200, p]; }
   if (path === 'checkout/sessions' && method === 'POST') {
     if (body.customer && !/^cus_test_/.test(body.customer)) return [404, { error: { code: 'resource_missing', message: 'No such customer' } }];
-    const s = { id: id('cs'), url: 'https://checkout.test/pay', mode: body.mode, status: 'open', payment_status: 'unpaid', metadata: body.metadata, client_reference_id: body.client_reference_id, customer: body.customer || null, subscription: null, _price: body.line_items[0].price, _sub_meta: body.subscription_data && body.subscription_data.metadata, _success: body.success_url };
+    const s = { id: id('cs'), url: 'https://checkout.test/pay', mode: body.mode, status: 'open', payment_status: 'unpaid', created: Math.floor(Date.now() / 1000), metadata: body.metadata, client_reference_id: body.client_reference_id, customer: body.customer || null, subscription: null, _price: body.line_items[0].price, _sub_meta: body.subscription_data && body.subscription_data.metadata, _success: body.success_url };
     S.sessions[s.id] = s; return [200, s];
   }
   let m;
   if ((m = path.match(/^checkout\/sessions\/(.+)$/))) return S.sessions[m[1]] ? [200, S.sessions[m[1]]] : [404, { error: { code: 'resource_missing', message: 'No such session' } }];
+  if ((m = path.match(/^invoices\/(.+)$/))) return S.invoices[m[1]] ? [200, S.invoices[m[1]]] : [404, { error: { code: 'resource_missing', message: 'No such invoice' } }];
   if ((m = path.match(/^subscriptions\/(.+)$/))) {
     const sub = S.subs[m[1]]; if (!sub) return [404, { error: { code: 'resource_missing', message: 'No such subscription' } }];
     if (method === 'POST') {
       if (body.items) sub.items.data[0].price = S.prices.find(p => p.id === body.items[0].price);
       if (body.metadata) sub.metadata = body.metadata;
       if (body.cancel_at_period_end) sub.cancel_at_period_end = body.cancel_at_period_end === 'true';
-      if (body.billing_cycle_anchor === 'now') { const now = Math.floor(Date.now() / 1000) + (++S.n); sub.items.data[0].current_period_start = now; sub.items.data[0].current_period_end = now + 30 * 86400; }
+      if (body.billing_cycle_anchor === 'now') { const now = Math.floor(Date.now() / 1000) + (++S.n); sub.items.data[0].current_period_start = now; sub.items.data[0].current_period_end = now + 30 * 86400; sub.latest_invoice = invoice('paid'); }
     }
     return [200, sub];
   }
@@ -54,7 +56,7 @@ function pay(sessionId, { paid = true } = {}) {
   const s = S.sessions[sessionId]; s.status = 'complete'; s.payment_status = paid ? 'paid' : 'unpaid'; s.customer = s.customer || id('cus');
   if (s.mode === 'subscription') {
     const now = Math.floor(Date.now() / 1000);
-    const sub = { id: id('sub'), status: 'active', customer: s.customer, metadata: s._sub_meta, cancel_at_period_end: false, items: { data: [{ id: id('si'), price: S.prices.find(p => p.id === s._price), current_period_start: now, current_period_end: now + 30 * 86400 }] } };
+    const sub = { id: id('sub'), status: 'active', customer: s.customer, latest_invoice: invoice('paid'), metadata: s._sub_meta, cancel_at_period_end: false, items: { data: [{ id: id('si'), price: S.prices.find(p => p.id === s._price), current_period_start: now, current_period_end: now + 30 * 86400 }] } };
     S.subs[sub.id] = sub; s.subscription = sub.id;
   }
   return s;
@@ -107,7 +109,7 @@ test('billing', async t => {
     const r = await call({ action: 'plans' });
     assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '6');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '7');
   });
 
   await t.test('Google sign-in through Supabase opens a session and only offers providers that are switched on; an unverified or unknown token is refused', async () => {
@@ -253,6 +255,62 @@ test('billing', async t => {
     const owner = await signIn('owner@example.com');
     const o = await me(owner); assert.equal(o.owner, true); assert.equal(o.credits, 999999);
     assert.equal((await call({ action: 'checkout', sku: 'agent' }, owner)).status, 400);
+  });
+
+  await t.test('a payment is credited even when the browser never comes back and no webhook arrives', async () => {
+    const carol = await signIn('frank@example.com');
+    assert.equal((await call({ action: 'checkout', sku: 'search40' }, carol)).status, 200); const sid = Object.keys(S.sessions).pop(); pay(sid);
+    await call({ action: 'checkout', sku: 'search20' }, carol); const abandoned = Object.keys(S.sessions).pop();
+    let c = await me(carol); assert.equal(c.credits, 40);
+    c = await me(carol); assert.equal(c.credits, 40);
+    let left = (await L.q`select pending_checkouts from profiles where email = 'frank@example.com'`)[0].pending_checkouts; assert.deepEqual(left, [abandoned]);
+    S.sessions[abandoned].status = 'expired'; await me(carol);
+    left = (await L.q`select pending_checkouts from profiles where email = 'frank@example.com'`)[0].pending_checkouts; assert.deepEqual(left, []);
+  });
+
+  let dave, daveSub;
+  await t.test('a renewal is not refilled until its bill has really been paid', async () => {
+    dave = await signIn('dave@example.com');
+    await call({ action: 'checkout', sku: 'agent' }, dave); const s = pay(Object.keys(S.sessions).pop());
+    await call({ action: 'checkout_confirm', session_id: s.id }, dave); daveSub = S.subs[s.subscription];
+    const u = (await L.q`select user_id from profiles where email = 'dave@example.com'`)[0].user_id;
+    await L.rpc('spend_credits', { p_user: u, p_amount: 100, p_reason: 'nationwide_search', p_ref: 'job/d/1' });
+    // Stripe has rolled into the new month and still says "active", but the renewal bill is not collected yet.
+    const it = daveSub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400; daveSub.latest_invoice = invoice('open');
+    await hook(evt('customer.subscription.updated', daveSub));
+    let d = await me(dave); assert.equal(d.credits, 25); assert.equal(d.payment_due, false); assert.equal(d.plan, 'agent');
+    S.invoices[daveSub.latest_invoice].status = 'paid'; await hook(evt('invoice.paid', { id: daveSub.latest_invoice, subscription: daveSub.id }));
+    d = await me(dave); assert.equal(d.credits, 125);
+  });
+
+  await t.test('if the database fails half-way through a renewal or a cancellation, the retry finishes it', async () => {
+    const u = (await L.q`select user_id from profiles where email = 'dave@example.com'`)[0].user_id;
+    await L.rpc('spend_credits', { p_user: u, p_amount: 50, p_reason: 'nationwide_search', p_ref: 'job/d/2' });
+    const before = (await L.q`select renews_at from profiles where user_id = ${u}`)[0].renews_at;
+    const it = daveSub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400; daveSub.latest_invoice = invoice('paid');
+    await L.q`alter function set_credits(uuid, integer, text, text) rename to set_credits_off`;
+    assert.equal((await hook(evt('invoice.paid', { id: daveSub.latest_invoice, subscription: daveSub.id }))).status, 500);
+    let row = (await L.q`select credits, renews_at from profiles where user_id = ${u}`)[0];
+    assert.equal(row.credits, 75); assert.equal(String(row.renews_at), String(before));
+    await L.q`alter function set_credits_off(uuid, integer, text, text) rename to set_credits`;
+    assert.equal((await hook(evt('invoice.paid', { id: daveSub.latest_invoice, subscription: daveSub.id }))).status, 200);
+    assert.equal((await me(dave)).credits, 125);
+    daveSub.status = 'canceled';
+    await L.q`alter function set_credits(uuid, integer, text, text) rename to set_credits_off`;
+    assert.equal((await hook(evt('customer.subscription.deleted', daveSub))).status, 500);
+    await L.q`alter function set_credits_off(uuid, integer, text, text) rename to set_credits`;
+    assert.equal((await hook(evt('customer.subscription.deleted', daveSub))).status, 200);
+    const d = await me(dave); assert.equal(d.plan, 'free'); assert.equal(d.credits, 0); assert.equal(d.has_subscription, false);
+  });
+
+  await t.test('a subscription bought under the old plan names keeps renewing with what was bought', async () => {
+    const erin = await signIn('erin@example.com');
+    const u = (await L.q`select user_id from profiles where email = 'erin@example.com'`)[0].user_id;
+    const now = Math.floor(Date.now() / 1000);
+    const old = { id: id('sub'), status: 'active', customer: id('cus'), latest_invoice: invoice('paid'), metadata: { user_id: u, sku: 'starter' }, cancel_at_period_end: false, items: { data: [{ id: id('si'), price: { id: 'price_old_starter', lookup_key: null, metadata: {} }, current_period_start: now, current_period_end: now + 30 * 86400 }] } };
+    S.subs[old.id] = old;
+    await hook(evt('invoice.paid', { id: old.latest_invoice, subscription: old.id }));
+    const e = await me(erin); assert.equal(e.plan, 'agent'); assert.equal(e.credits, 100);
   });
 
   await t.test('the ledger adds up to every balance', async () => {

@@ -35,7 +35,7 @@ function pricing() {
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -144,7 +144,7 @@ async function getOrCreateProfileByEmail(email) {
 function publicProfile(p, user) {
   const owner = isOwner(user.email), plan = PLANS[p.plan] && PLANS[p.plan].kind === 'plan' ? p.plan : 'free';
   return { email: p.email, plan, plan_label: plan === 'free' ? 'Free' : PLANS[plan].label, credits: owner ? 999999 : p.credits, purchased: p.purchased || 0,
-    renews_at: p.renews_at, cancel_at: p.cancel_at || null, payment_due: !!p.stripe_subscription_id && !!p.sub_status && p.sub_status !== 'active' && p.sub_status !== 'trialing',
+    renews_at: p.renews_at, cancel_at: p.cancel_at || null, payment_due: !!p.stripe_subscription_id && !!p.sub_status && !['active', 'trialing', 'awaiting_payment'].includes(p.sub_status),
     has_subscription: !!p.stripe_subscription_id, has_customer: !!p.stripe_customer_id, owner, limits: LIMITS[owner ? 'owner' : plan] };
 }
 
@@ -434,27 +434,51 @@ const iso = secs => secs ? new Date(secs * 1000).toISOString() : null;
 // The one place a subscription changes an account. Called from the webhook, from the return from checkout, after an
 // in-app plan change, and lazily when a renewal date has passed — so the account is right even if a webhook is missed.
 // Safe to run any number of times: the credit refill is keyed to the billing period and happens once per period.
+// Purchases made under the names used before the editions: honour what was actually bought.
+const LEGACY = { starter: ['agent', 100], pro: ['broker', 220], max: ['investor', 360], pack20: ['search20'], pack40: ['search40'], pack100: ['search100'] };
+// Has the bill for the subscription's current period really been paid? Stripe starts the new period (and keeps the
+// status "active") before it has collected the renewal, so the status alone is not proof of payment.
+async function periodPaid(sub) {
+  if (sub.status === 'trialing' || !sub.latest_invoice) return true;
+  const inv = typeof sub.latest_invoice === 'string' ? await stripe(`invoices/${sub.latest_invoice}`, null, 'GET') : sub.latest_invoice;
+  return inv.status === 'paid';
+}
 async function syncSubscription(userId, sub) {
   const per = subPeriod(sub);
-  const sku = skuOfPrice(per.price) || (sub.metadata && PLANS[sub.metadata.sku] && PLANS[sub.metadata.sku].kind === 'plan' ? sub.metadata.sku : null);
+  const meta = sub.metadata && sub.metadata.sku, byPrice = skuOfPrice(per.price), old = LEGACY[meta] && LEGACY[meta][1] ? LEGACY[meta] : null;
+  const sku = byPrice || (PLANS[meta] && PLANS[meta].kind === 'plan' ? meta : null) || (old && old[0]);
   const customer = typeof sub.customer === 'string' ? sub.customer : (sub.customer && sub.customer.id) || null;
+  // Every step below can be repeated safely, and the credit change always comes before the account record moves on,
+  // so if anything fails half-way the next webhook retry or app open finishes the job.
   if (['canceled', 'unpaid', 'incomplete_expired'].includes(sub.status)) {
     // Subscription over: back to Free. Monthly credits go; one-time-search credits the customer bought stay.
-    const hit = await q`update profiles set plan = 'free', stripe_subscription_id = null, renews_at = null, cancel_at = null, sub_status = null, synced_at = now(), updated_at = now() where user_id = ${userId} and stripe_subscription_id = ${sub.id} returning user_id`;
-    if (hit.length) await rpc('set_credits', { p_user: userId, p_amount: 0, p_reason: 'plan_end', p_ref: `end:${sub.id}` });
+    const hit = await q`select user_id from profiles where user_id = ${userId} and stripe_subscription_id = ${sub.id}`;
+    if (hit.length) {
+      await rpc('set_credits', { p_user: userId, p_amount: 0, p_reason: 'plan_end', p_ref: `end:${sub.id}` });
+      await q`update profiles set plan = 'free', stripe_subscription_id = null, renews_at = null, cancel_at = null, sub_status = null, synced_at = now(), updated_at = now() where user_id = ${userId} and stripe_subscription_id = ${sub.id}`;
+    }
     return { plan: 'free', status: sub.status };
   }
   if (sub.status === 'incomplete' || !sku) return { plan: null, status: sub.status };
-  const cancelAt = sub.cancel_at_period_end ? per.end : (sub.cancel_at || null);
-  await q`update profiles set plan = ${sku}, stripe_subscription_id = ${sub.id}, stripe_customer_id = coalesce(${customer}, stripe_customer_id), renews_at = ${iso(per.end)}::timestamptz, cancel_at = ${iso(cancelAt)}::timestamptz, sub_status = ${sub.status}, synced_at = now(), updated_at = now() where user_id = ${userId}`;
+  const allowance = !byPrice && old && PLANS[meta] === undefined ? old[1] : PLANS[sku].credits;
   // Refill only for a period that has actually been paid for (a failed renewal leaves the status past_due).
-  if (['active', 'trialing'].includes(sub.status) && per.start) await rpc('set_credits', { p_user: userId, p_amount: PLANS[sku].credits, p_reason: `plan:${sku}`, p_ref: `sub:${sub.id}:${per.start}` });
-  return { plan: sku, status: sub.status };
+  let status = sub.status;
+  if (['active', 'trialing'].includes(sub.status) && per.start) {
+    const ref = `sub:${sub.id}:${per.start}`;
+    const done = await q`select 1 as x from credit_ledger where user_id = ${userId} and ref = ${ref} limit 1`;
+    if (!done.length) {
+      if (await periodPaid(sub)) await rpc('set_credits', { p_user: userId, p_amount: allowance, p_reason: `plan:${sku}`, p_ref: ref });
+      else status = 'awaiting_payment';
+    }
+  }
+  const cancelAt = sub.cancel_at_period_end ? per.end : (sub.cancel_at || null);
+  await q`update profiles set plan = ${sku}, stripe_subscription_id = ${sub.id}, stripe_customer_id = coalesce(${customer}, stripe_customer_id), renews_at = ${iso(per.end)}::timestamptz, cancel_at = ${iso(cancelAt)}::timestamptz, sub_status = ${status}, synced_at = now(), updated_at = now() where user_id = ${userId}`;
+  return { plan: sku, status };
 }
 // A finished Checkout: add the credits for a one-time search, or start the edition. Idempotent on the session id.
 async function fulfillSession(session, expectUserId) {
   const userId = (session.metadata && session.metadata.user_id) || session.client_reference_id;
-  const sku = session.metadata && session.metadata.sku; const plan = PLANS[sku];
+  const raw = session.metadata && session.metadata.sku, sku = PLANS[raw] ? raw : (LEGACY[raw] && LEGACY[raw][0]); const plan = PLANS[sku];
   if (!userId || !plan) return { ok: false, why: 'not a Landscape checkout' };
   if (expectUserId && userId !== expectUserId) throw Object.assign(new Error('That payment belongs to a different account.'), { status: 403 });
   if (session.status !== 'complete' || !['paid', 'no_payment_required'].includes(session.payment_status)) return { ok: false, why: 'payment not finished yet' };
@@ -466,13 +490,35 @@ async function fulfillSession(session, expectUserId) {
     const subId = typeof session.subscription === 'string' ? session.subscription : (session.subscription && session.subscription.id);
     if (subId) await syncSubscription(userId, await stripe(`subscriptions/${subId}`, null, 'GET'));
   }
+  await q`update profiles set pending_checkouts = array_remove(pending_checkouts, ${session.id}::text) where user_id = ${userId}`;
   return { ok: true, sku };
+}
+// Every checkout an account opens is remembered until it is settled, so a payment is still credited when the
+// customer comes back in a different browser, in the phone app, or after a slow bank payment — webhook or not.
+async function rememberCheckout(userId, sessionId) {
+  await q`update profiles set pending_checkouts = array_append(pending_checkouts[greatest(coalesce(array_length(pending_checkouts, 1), 0) - 2, 1):], ${sessionId}::text) where user_id = ${userId}`;
+}
+async function claimCheckouts(prof) {
+  const ids = (prof && prof.pending_checkouts) || [];
+  if (!ids.length || !env('STRIPE_SECRET_KEY')) return prof;
+  const drop = sid => q`update profiles set pending_checkouts = array_remove(pending_checkouts, ${sid}::text) where user_id = ${prof.user_id}`;
+  await Promise.all(ids.map(async sid => {
+    try {
+      const s = await stripe(`checkout/sessions/${sid}`, null, 'GET');
+      const out = await fulfillSession(s, prof.user_id);
+      // Never paid: forget it once Stripe has expired it, or after two weeks for a bank payment that never arrived.
+      if (!out.ok && (s.status === 'expired' || (s.created && Date.now() / 1000 - s.created > 14 * 86400))) await drop(sid);
+    } catch (e) { if ((e.stripe && e.stripe.code === 'resource_missing') || e.status === 403) await drop(sid).catch(() => {}); }
+  }));
+  const rows = await q`select * from profiles where user_id = ${prof.user_id}`;
+  return rows[0] || prof;
 }
 // If a renewal date has passed (or a payment was pending) and no webhook told us what happened, ask Stripe.
 async function refreshSubscription(prof) {
   if (!prof || !prof.stripe_subscription_id || !env('STRIPE_SECRET_KEY')) return prof;
   const due = prof.renews_at && new Date(prof.renews_at).getTime() < Date.now();
-  const pending = prof.sub_status && prof.sub_status !== 'active' && (!prof.synced_at || Date.now() - new Date(prof.synced_at).getTime() > 3600e3);
+  const wait = prof.sub_status === 'awaiting_payment' ? 300e3 : 3600e3;
+  const pending = prof.sub_status && prof.sub_status !== 'active' && (!prof.synced_at || Date.now() - new Date(prof.synced_at).getTime() > wait);
   if (!due && !pending) return prof;
   try {
     await syncSubscription(prof.user_id, await stripe(`subscriptions/${prof.stripe_subscription_id}`, null, 'GET'));
@@ -525,4 +571,4 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, supabaseAuthLive, stripeMode, ensurePrice, subPeriod, syncSubscription, fulfillSession, refreshSubscription, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };
+module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, supabaseAuthLive, stripeMode, ensurePrice, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };

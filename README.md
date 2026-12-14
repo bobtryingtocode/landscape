@@ -52,7 +52,7 @@ How it behaves:
 
 - A search reserves its credits when it starts and returns any it didn't use — the customer only pays for parcels that came back. "Preview count" is free.
 - A subscriber who also buys a one-time search keeps those credits through every renewal; the monthly allowance is always spent first.
-- **Upgrade** (e.g. Agent → Investor): the card is charged the difference at once, a new month starts that day and the bigger allowance is filled. **Switch down**: this month's credits stay and the lower price starts at the next renewal. **Cancel** (in "Manage subscription"): the edition runs to the end of the paid month, then the account is Free and keeps any one-time-search credits.
+- **Upgrade** (e.g. Agent → Investor): the card is charged at once for the new edition less a credit for the unused part of the current month, a new month starts that day and the bigger allowance is filled. **Switch down**: this month's credits stay and the lower price starts at the next renewal. **Cancel** (in "Manage subscription"): the edition runs to the end of the paid month, then the account is Free and keeps any one-time-search credits.
 - A renewal that fails to charge does not refill; the account says so and points to "Manage subscription".
 - Cost side: a parcel record costs about $0.02 and a Claude assist about $0.015, so a fully used Investor month costs roughly $10 in records plus at most ~$27 in Claude.
 

@@ -227,9 +227,10 @@ async function checkout(user, sku, origin, native) {
     await L.q`update profiles set stripe_customer_id = null where user_id = ${user.id}`;
     s = await L.stripe('checkout/sessions', withCustomer(null));
   }
+  await L.rememberCheckout(user.id, s.id).catch(() => {});
   return { url: s.url };
 }
-// Upgrade: charged now for the difference, a fresh month starts and the new allowance is filled at once.
+// Upgrade: charged now for the new edition less a credit for the unused part of the current month, a fresh month starts and the new allowance is filled at once.
 // Downgrade: the lower price starts at the next renewal; this month's credits stay.
 async function changePlan(user, prof, sku) {
   const target = L.PLANS[sku];
@@ -409,7 +410,7 @@ module.exports = async (req, res) => {
       case 'login_verify': { const { token, profile } = await L.verifyLogin(b.email, b.code); return res.json({ token, me: L.publicProfile(profile, { email: profile.email }) }); }
       case 'login_oauth': { const { token, profile } = await L.loginWithSupabase(b.access_token); return res.json({ token, me: L.publicProfile(profile, { email: profile.email }) }); }
       case 'logout': await L.logout(req); return res.json({ ok: true });
-      case 'me': { const u = await requireUser(req); return res.json(L.publicProfile(await L.refreshSubscription(await L.getProfile(u)), u)); }
+      case 'me': { const u = await requireUser(req); return res.json(L.publicProfile(await L.refreshSubscription(await L.claimCheckouts(await L.getProfile(u))), u)); }
       case 'plans': return res.json(L.pricing());
       case 'checkout': { const u = await requireUser(req); return res.json(await checkout(u, b.sku, origin, !!b.native)); }
       case 'checkout_confirm': { const u = await requireUser(req); return res.json(await checkoutConfirm(u, b.session_id)); }

@@ -41,6 +41,8 @@ alter table profiles add column if not exists purchased integer not null default
 alter table profiles add column if not exists cancel_at timestamptz;
 alter table profiles add column if not exists sub_status text;
 alter table profiles add column if not exists synced_at timestamptz;
+-- Checkouts this account has opened that are not settled yet, so a payment can be credited without a webhook.
+alter table profiles add column if not exists pending_checkouts text[] not null default '{}';
 create index if not exists profiles_sub_idx on profiles (stripe_subscription_id);
 create index if not exists profiles_customer_idx on profiles (stripe_customer_id);
 create unique index if not exists profiles_auth_user_id_idx on profiles (auth_user_id) where auth_user_id is not null;
