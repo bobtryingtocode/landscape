@@ -696,7 +696,7 @@ function parseListingsHtml(html,pageUrl){const out=[],seen=new Set();const add=l
 let SESSION=null;try{SESSION=JSON.parse(localStorage.getItem('ls_session')||'null')}catch(_){SESSION=null}
 let AUTH_CFG=null,SB=null;
 function setSession(sess){SESSION=sess;try{if(sess)localStorage.setItem('ls_session',JSON.stringify(sess));else localStorage.removeItem('ls_session')}catch(_){}syncSignInChrome()}
-function syncSignInChrome(){const b=$('#navSignIn');if(!b)return;b.textContent=SESSION?'Account':'Sign in';b.onclick=()=>{if(SESSION)go('data');else{go('home');const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'nearest'})}}
+function syncSignInChrome(){const b=$('#navSignIn');if(!b)return;b.textContent=SESSION?'Account':'Sign in';b.onclick=()=>{if(SESSION)go('data');else{go('home');const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'nearest'})}}}
 function hostedOk(){return !/claude\.ai$/.test(location.hostname)&&(location.protocol!=='file:'||NATIVE)&&!!apiUrl()}
 const OAUTH_LABEL={google:'Continue with Google',github:'Continue with GitHub',apple:'Continue with Apple'};
 function oauthButtonHtml(provider,extraClass){const label=OAUTH_LABEL[provider]||('Continue with '+provider);return '<button class="btn oauth '+(extraClass||'')+'" type="button" data-oauth="'+esc(provider)+'">'+esc(label)+'</button>'}
