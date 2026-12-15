@@ -63,7 +63,7 @@ How it behaves:
    - Neon still works: Storage → Neon sets `DATABASE_URL`. If both are connected, `SUPABASE_DB_URL` > `POSTGRES_URL` > `DATABASE_URL` decides; the Connections panel shows which one is live.
    - Supabase's pooler uses Supabase's own certificate authority. The site encrypts the connection either way; to also *verify* the certificate, download the CA from Supabase → Project Settings → Database → SSL and paste its text into Vercel as `DB_SSL_CA`. The Connections panel says "certificate verified" once it's in.
 2. Vercel → **Integrations** (Marketplace) → **Resend** → add to the project. Vercel adds `RESEND_API_KEY`. Resend's free tier sends 3,000 emails a month.
-   - Until you verify a domain in Resend, emails only reach your own address — fine for testing. To sign in real customers, add your domain in Resend and set `MAIL_FROM` to something like `Landscape <login@yourdomain.com>`.
+   - Until you verify a domain in Resend, emails only reach your own address — fine for testing. To sign in real customers, add your domain in Resend and set `MAIL_FROM` to an address on that verified domain. Replies already go to `rwish@datarevvy.com` (`SUPPORT_EMAIL`). Verifying `datarevvy.com` is only required if the From address should be on that domain.
    - Before Resend is connected, the owner email(s) in `OWNER_EMAILS` can still sign in: the code shows up in the app instead of an email.
 
 ### 2. Apify (nationwide records)
@@ -85,7 +85,8 @@ Import this repo, then add these environment variables and redeploy:
 | `POSTGRES_URL` | Set automatically by the Supabase integration (or `SUPABASE_DB_URL` pasted by hand; `DATABASE_URL` if you use Neon) |
 | `DB_SSL_CA` | Optional. Supabase's CA certificate text, to verify the database certificate |
 | `RESEND_API_KEY` | Set automatically when you add Resend; sends the sign-in codes |
-| `MAIL_FROM` | Optional. Sender for sign-in emails once your domain is verified in Resend |
+| `MAIL_FROM` | Optional. Sender for sign-in emails once your domain is verified in Resend. Leave unset to use Resend's shared test sender |
+| `SUPPORT_EMAIL` | Optional. Where customer replies and questions go. Default `rwish@datarevvy.com` |
 | `APIFY_TOKEN` | Apify API token |
 | `STRIPE_SECRET_KEY` | Stripe secret key (`sk_live_…` or `sk_test_…`) |
 | `STRIPE_WEBHOOK_SECRET` | Recommended. From the webhook you create in step 4 (`whsec_…`) |

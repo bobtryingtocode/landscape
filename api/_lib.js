@@ -13,6 +13,10 @@ const { neon } = require('@neondatabase/serverless');
 // Editions are monthly subscriptions: the credits refill on each renewal and do not roll over.
 // Bundled credits are a proposal the owner still needs to confirm. Change only this line.
 const BUNDLED_CREDITS = { agent: 100, broker: 240, investor: 400 };
+// Where customers write with a question. Override with SUPPORT_EMAIL. This is the reply-to
+// address, not the sending From address (that stays MAIL_FROM so Resend can verify the domain).
+const SUPPORT_EMAIL = 'rwish@datarevvy.com';
+const supportEmail = () => (env('SUPPORT_EMAIL') || SUPPORT_EMAIL).trim() || SUPPORT_EMAIL;
 const PLANS = {
   search20:  { kind: 'pack', name: 'Landscape — one-time search, 20 parcels',  label: 'Single search',  amount: 500,  credits: 20 },
   search40:  { kind: 'pack', name: 'Landscape — one-time search, 40 parcels',  label: 'Double search',  amount: 1000, credits: 40 },
@@ -49,7 +53,7 @@ function pricing() {
   const regridLabel = regridOn
     ? `Regrid sandbox is on for a limited set of counties, up to ${recordCap} records. A county outside that sandbox, or a used-up or expired trial, uses county rolls.`
     : 'Regrid is unavailable until REGRID_API_KEY is set. County rolls are used instead.';
-  return { plans: all, searches: all.filter(p => p.kind === 'pack'), editions: all.filter(p => p.kind === 'plan'), free: { limits: LIMITS.free }, credit_rule: 'One credit is one owner record that comes back. A record that does not come back is not charged.', data_cost: { export_row: COST.export_row, run_overhead: COST.run_overhead, regrid_row: Number.isFinite(regridRow) && regridRow >= 0 ? regridRow : 0, provider: regridOn ? 'regrid' : 'county' }, regrid: { available: regridOn, record_limit: recordCap, label: regridLabel } };
+  return { plans: all, searches: all.filter(p => p.kind === 'pack'), editions: all.filter(p => p.kind === 'plan'), free: { limits: LIMITS.free }, support_email: supportEmail(), credit_rule: 'One credit is one owner record that comes back. A record that does not come back is not charged.', data_cost: { export_row: COST.export_row, run_overhead: COST.run_overhead, regrid_row: Number.isFinite(regridRow) && regridRow >= 0 ? regridRow : 0, provider: regridOn ? 'regrid' : 'county' }, regrid: { available: regridOn, record_limit: recordCap, label: regridLabel } };
 }
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
@@ -359,7 +363,7 @@ async function sendCode(email, code) {
   const from = env('MAIL_FROM') || 'Landscape <onboarding@resend.dev>';
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from, to: [email], subject: `${code} is your Landscape sign-in code`,
+    body: JSON.stringify({ from, reply_to: supportEmail(), to: [email], subject: `${code} is your Landscape sign-in code`,
       text: `Your Landscape sign-in code is ${code}. It works for 10 minutes.\n\nIf you didn't request it, you can ignore this email.`,
       html: `<div style="font-family:-apple-system,system-ui,sans-serif;max-width:420px;margin:auto;padding:24px"><p style="color:#555">Your Landscape sign-in code</p><p style="font-size:34px;letter-spacing:6px;font-weight:700;margin:8px 0 16px">${code}</p><p style="color:#555">It works for 10 minutes. If you didn't request it, ignore this email.</p></div>` }),
   });
@@ -459,7 +463,7 @@ async function guard(user, kind, estimate, opts) {
   if (!en.ok) throw Object.assign(new Error(isOwner(user.email) ? en.why : 'Nationwide search is not available right now.'), { status: 503 });
   const b = budgets();
   const [m, d] = await Promise.all([recordsSpend(startOfMonth()), recordsSpend(startOfDay())]);
-  if (b.monthly > 0 && m.usd + estimate > b.monthly) { await alertBudget('monthly', m.usd, b.monthly).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Monthly data budget reached ($${m.usd.toFixed(2)} of $${b.monthly}). Raise APIFY_MONTHLY_BUDGET_USD to continue.` : 'The records service has reached its monthly limit. Please try again after the 1st, or contact support.'), { status: 503 }); }
+  if (b.monthly > 0 && m.usd + estimate > b.monthly) { await alertBudget('monthly', m.usd, b.monthly).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Monthly data budget reached ($${m.usd.toFixed(2)} of $${b.monthly}). Raise APIFY_MONTHLY_BUDGET_USD to continue.` : `The records service has reached its monthly limit. Please try again after the 1st, or write to ${supportEmail()}.`), { status: 503 }); }
   if (b.daily > 0 && d.usd + estimate > b.daily) { await alertBudget('daily', d.usd, b.daily).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Daily data budget reached ($${d.usd.toFixed(2)} of $${b.daily}).` : 'The records service has reached its daily limit. Please try again tomorrow.'), { status: 503 }); }
   const lim = limitsOf(user);
   if (!hold && kind === 'search') {
@@ -535,7 +539,7 @@ async function alertBudget(which, used, limit) {
   const sent = await q`insert into meta (key, value) values (${key}, 'sent') on conflict (key) do nothing returning key`;
   if (!sent.length) return;
   await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env('RESEND_API_KEY')}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: env('MAIL_FROM') || 'Landscape <onboarding@resend.dev>', to: owners, subject: `Landscape: ${which} data budget at $${used.toFixed(2)} of $${limit} (${vercelEnv()})`, text: `The records source (Apify) has used $${used.toFixed(2)} of the $${limit} ${which.replace('-80', '')} budget in ${vercelEnv()}. Searches stop when the budget is reached. Adjust APIFY_MONTHLY_BUDGET_USD / APIFY_DAILY_BUDGET_USD in Vercel if that is intended.` }) }).catch(() => {});
+    body: JSON.stringify({ from: env('MAIL_FROM') || 'Landscape <onboarding@resend.dev>', reply_to: supportEmail(), to: owners, subject: `Landscape: ${which} data budget at $${used.toFixed(2)} of $${limit} (${vercelEnv()})`, text: `The records source (Apify) has used $${used.toFixed(2)} of the $${limit} ${which.replace('-80', '')} budget in ${vercelEnv()}. Searches stop when the budget is reached. Adjust APIFY_MONTHLY_BUDGET_USD / APIFY_DAILY_BUDGET_USD in Vercel if that is intended.` }) }).catch(() => {});
 }
 
 // ---------- Stripe (REST, form-encoded) ----------
@@ -953,4 +957,4 @@ async function readListingBody(r, signal) {
   return buf;
 }
 
-module.exports = { PLANS, BUNDLED_CREDITS, PRICE_ENV, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, regridBudget, regridRecordLimit, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, regridSpend, regridRecordsUsed, claimRegridRecords, beginNationwideSearch, beginLookup, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };
+module.exports = { PLANS, BUNDLED_CREDITS, SUPPORT_EMAIL, supportEmail, PRICE_ENV, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, regridBudget, regridRecordLimit, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, regridSpend, regridRecordsUsed, claimRegridRecords, beginNationwideSearch, beginLookup, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };

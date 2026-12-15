@@ -434,6 +434,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
  </div>
 </section>
 
+<p class="small muted noprint" id="supportLine" style="text-align:center;margin:1.5rem 0 0">Questions: <a id="supportMail" href="mailto:rwish@datarevvy.com">rwish@datarevvy.com</a></p>
 </main>
 
 <nav class="mnav glass" aria-label="Sections">
@@ -922,7 +923,7 @@ async function handleAppUrl(url){
 let PRICING=null,ME=null;
 async function loadPricing(){try{PRICING=await api({action:'plans'});renderPricing()}catch(_){}renderNationCost()}
 function showPricing(){go('data');setTimeout(()=>{const el=$('#pricing');if(el)el.scrollIntoView({behavior:'smooth',block:'start'})},60)}
-function renderPricing(){const P=PRICING;if(!P||!P.editions)return;const $d=n=>'$'+(n%1?n.toFixed(2):n);const cur=ME&&!ME.owner?ME.plan:'free',rank=k=>{const e=P.editions.find(x=>x.sku===k);return e?e.rank:0};
+function renderPricing(){const P=PRICING;if(!P||!P.editions)return;const mail=P.support_email||'rwish@datarevvy.com';const link=$('#supportMail');if(link){link.href='mailto:'+mail;link.textContent=mail}const $d=n=>'$'+(n%1?n.toFixed(2):n);const cur=ME&&!ME.owner?ME.plan:'free',rank=k=>{const e=P.editions.find(x=>x.sku===k);return e?e.rank:0};
  const packs=P.searches.map(p=>'<button class="btn ghost buy" data-sku="'+esc(p.sku)+'">'+p.credits+' parcels · '+$d(p.price)+'</button>').join('');
  const blurb={agent:'For buyer\'s agents working a few towns.',broker:'For brokerages and teams prospecting every week.',investor:'For investors sweeping whole counties.'};
  const tiers=P.editions.map(e=>{const L=e.limits||{},is=cur===e.sku,keep=is&&ME&&ME.cancel_at,up=rank(e.sku)>rank(cur);

@@ -2,6 +2,10 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Support address — 15 December 2026
+
+Questions in the app, and the reply-to line on sign-in and budget emails, go to rwish@datarevvy.com. The address lives in one place (`SUPPORT_EMAIL`) so it can be changed later. The From line is unchanged, so Resend still sends from its shared test sender until a domain is verified.
+
 ## Cycle 3 — 15 December 2026
 
 **What shipped.** The prices you approved, the credit rule you confirmed, and Regrid as the first nationwide source. Legal pages were not written. Stripe was not switched to live. No Regrid call was made.

@@ -8,6 +8,15 @@ const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
+test('customer questions go to one support address, and the sending address stays Resend', () => {
+  const lib = fs.readFileSync(path.join(__dirname, '..', 'api', '_lib.js'), 'utf8');
+  assert.match(html, /mailto:rwish@datarevvy.com/);
+  assert.match(html, /id="supportMail"/);
+  assert.match(lib, /const SUPPORT_EMAIL = 'rwish@datarevvy.com'/);
+  assert.match(lib, /reply_to: supportEmail\(\)/);
+  assert.match(lib, /Landscape <onboarding@resend\.dev>/);
+});
+
 test('the owner connections report has its own element', () => {
   assert.equal([...html.matchAll(/id="connOut"/g)].length, 1);
   assert.match(html, /id="usageConn"/);
