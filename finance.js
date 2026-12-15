@@ -142,6 +142,7 @@
     if (s === '' || s === '-' || s === '.' || s === '-.' || s === ',' || s === '-,') return null;
     const neg = s.startsWith('-');
     if (neg) s = s.slice(1);
+    if (/^(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,2}\.+$/.test(s)) s = s.replace(/\.+$/, '');
     const lastComma = s.lastIndexOf(',');
     const lastDot = s.lastIndexOf('.');
     const trailingComma = /,+$/.test(s);

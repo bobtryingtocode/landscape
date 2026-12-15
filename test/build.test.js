@@ -36,6 +36,8 @@ test('this parcel stays blank until a budget is entered, and a blank extra line 
   assert.equal(finance.entered('1.234,'), 1234);
   assert.equal(finance.entered('1.234.567,'), 1234567);
   assert.equal(finance.entered('1.234,56'), 1234.56);
+  assert.equal(finance.entered('2500,50.'), 2500.5);
+  assert.equal(finance.entered('1.234,56.'), 1234.56);
 });
 
 test('the screen cites the survey and does not scale it to this house', () => {
