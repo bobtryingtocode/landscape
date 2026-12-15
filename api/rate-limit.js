@@ -3,7 +3,7 @@
 // are also counted there so a new instance does not reset the window.
 const WINDOW_MS = 10 * 60 * 1000;
 // lookup matches parcel: New Hampshire owner refresh calls lookup once per card, and a focused pull can be about 150 cards.
-const MAX = { street: 30, parcel: 180, lookup: 180, listings: 15 };
+const MAX = { street: 30, parcel: 180, lookup: 180, listings: 15, layers: 30 };
 const buckets = new Map();
 
 function clientIp(req) {
