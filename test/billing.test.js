@@ -122,7 +122,7 @@ test('billing', async t => {
     const r = await call({ action: 'plans' });
     assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '11');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '12');
   });
 
   await t.test('Google sign-in through Supabase opens a session and only offers providers that are switched on; an unverified or unknown token is refused', async () => {
@@ -411,7 +411,7 @@ test('billing', async t => {
     const idx = await L.q`select 1 as x from pg_indexes where indexname = 'credit_ledger_refund_once'`;
     assert.equal(idx.length, 1);
     const ver = await L.q`select value from meta where key = 'schema_version'`;
-    assert.equal(ver[0].value, '11');
+    assert.equal(ver[0].value, '12');
   });
 
   await t.test('a subscriber duplicate refund does not keep the extra bought credits', async () => {
@@ -475,6 +475,37 @@ test('billing', async t => {
     assert.equal(prof.plan, 'agent');
     assert.equal(prof.credits, 20);
     assert.equal(prof.purchased, 20);
+  });
+
+  await t.test('a subscriber keeps starting credits that were never written to the ledger', async () => {
+    const email = 'free-start@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values (${u}, 20, 'pack:search20', 'cs_test_free_start', 20)`;
+    await L.q`update profiles set plan = 'agent', credits = 28, purchased = 28 where user_id = ${u}`;
+    await L.q`update meta set value = '7' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const prof = (await L.q`select credits, purchased from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.credits, 28);
+    assert.equal(prof.purchased, 28);
+    const start = await L.q`select delta from credit_ledger where user_id = ${u} and reason = 'starting_credits'`;
+    assert.equal(start.length, 1);
+    assert.equal(Number(start[0].delta), 8);
+  });
+
+  await t.test('starting credits already dropped from a paid plan are put back', async () => {
+    const email = 'free-start-low@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values (${u}, 20, 'pack:search20', 'cs_test_free_low', 20)`;
+    await L.q`update profiles set plan = 'agent', credits = 28, purchased = 20 where user_id = ${u}`;
+    await L.q`update meta set value = '11' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const prof = (await L.q`select credits, purchased from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.credits, 28);
+    assert.equal(prof.purchased, 28);
   });
 
   await t.test('a search that is still settling blocks another search', async () => {

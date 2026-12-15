@@ -93,7 +93,7 @@ do $$
 declare
   rec record; u record; rowl record;
   spend_took integer; extra_bought integer; spent_after integer; unspent integer;
-  bal integer; pur integer; bought integer; took integer;
+  bal integer; pur integer; bought integer; took integer; opening integer;
   new_credits integer; new_purchased integer; ledger_sum integer;
 begin
   -- One migration at a time. A second instance waits, then sees the work already done.
@@ -144,8 +144,15 @@ begin
 
   -- Schema 9 deleted the extra refund rows and subtracted from_purchased, which
   -- those rows stored as 0, so a paid plan can still show too many bought credits.
-  -- Replay the ledger and only lower purchased. Never raise it, and never above the balance.
+  -- Replay the ledger. Starting credits live on the profile and were not written
+  -- to the ledger; count those as bought, and do not drop them.
   for u in select user_id, credits, purchased from profiles where plan <> 'free' loop
+    select coalesce(sum(delta), 0)::integer into ledger_sum from credit_ledger where user_id = u.user_id;
+    opening := greatest(0, u.credits - ledger_sum);
+    if opening > 0 then
+      insert into credit_ledger (user_id, delta, reason, ref, from_purchased)
+        values (u.user_id, opening, 'starting_credits', '', opening);
+    end if;
     bal := 0;
     pur := 0;
     for rowl in
@@ -154,7 +161,7 @@ begin
       where user_id = u.user_id
       order by id
     loop
-      if rowl.reason like 'pack:%' then
+      if rowl.reason like 'pack:%' or rowl.reason = 'starting_credits' then
         bal := bal + rowl.delta;
         pur := pur + greatest(rowl.delta, 0);
       elsif rowl.reason like 'refund%' then
@@ -178,7 +185,7 @@ begin
       if pur < 0 then pur := 0; end if;
     end loop;
     if pur > u.credits then pur := u.credits; end if;
-    if pur < u.purchased then
+    if pur < u.purchased or (opening > 0 and pur > u.purchased and pur - u.purchased <= opening) then
       update profiles set purchased = pur, updated_at = now() where user_id = u.user_id;
     end if;
   end loop;
