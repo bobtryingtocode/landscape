@@ -42,10 +42,16 @@ test('a New Hampshire map pull keeps the state on each parcel', () => {
 });
 
 test('the service worker cache name changes when the app shell changes', () => {
-  assert.match(sw, /landscape-v4/);
+  assert.match(sw, /landscape-v6/);
   assert.match(sw, /finance\.js/);
+  assert.match(sw, /value-screen\.js/);
+  assert.match(sw, /return-screen\.js/);
   assert.match(sw, /cost-screen\.js/);
+  assert.match(html, /id="dValue"/);
+  assert.match(html, /id="dReturns"/);
   assert.match(html, /id="dCosts"/);
   assert.doesNotMatch(html, /DRAFT_DISCLAIMERS/);
   assert.doesNotMatch(html, /Get a contractor quote before you rely on them/);
+  assert.doesNotMatch(html, /not an appraisal/);
+  assert.doesNotMatch(html, /not tax, legal, or investment advice/);
 });

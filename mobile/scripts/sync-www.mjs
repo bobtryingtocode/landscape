@@ -14,7 +14,7 @@ if (!html.includes(`apiBase:"${api}"`)) throw new Error('Could not find window.L
 html = html.replace(/if\('serviceWorker' in navigator[^\n]*\n/, '');
 mkdirSync(join(mobile, 'www', 'icons'), { recursive: true });
 writeFileSync(join(mobile, 'www', 'index.html'), html);
-for (const file of ['auth-oauth.js', 'finance.js', 'cost-screen.js']) cpSync(join(root, file), join(mobile, 'www', file));
+for (const file of ['auth-oauth.js', 'finance.js', 'value-screen.js', 'return-screen.js', 'cost-screen.js']) cpSync(join(root, file), join(mobile, 'www', file));
 for (const page of ['privacy.html', 'terms.html']) cpSync(join(root, page), join(mobile, 'www', page));
 cpSync(join(root, 'icons'), join(mobile, 'www', 'icons'), { recursive: true });
 if (existsSync(join(root, 'manifest.webmanifest'))) cpSync(join(root, 'manifest.webmanifest'), join(mobile, 'www', 'manifest.webmanifest'));

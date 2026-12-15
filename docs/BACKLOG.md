@@ -20,7 +20,7 @@ Code charges Agent $25, Broker $50, Investor $75, plus a $25 / 100-parcel pack. 
 The brief names Regrid. The product reads county rolls through Apify and, in New Hampshire, GRANIT plus Vision. Switching providers changes cost, license, and what can be shown. Do not switch until the owner says so.
 
 ### B4. Legal copy — blocked
-Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app. The Costs screen says "Estimate" only. The draft sentence in `finance.js` (`DRAFT_DISCLAIMERS`), including "Get a contractor quote before you rely on them", stays hidden until the owner approves it.
+Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app. The Value, Returns, and Costs screens say "Estimate" only. The draft sentences in `finance.js` (`DRAFT_DISCLAIMERS`), including "not an appraisal", "not tax, legal, or investment advice", and "Get a contractor quote before you rely on them", stay hidden until the owner approves them.
 
 ---
 
@@ -55,7 +55,7 @@ The app can open the billing portal. There is no in-app receipt list. Acceptable
 Assessor URL is stored sometimes. Assessed value, sale, and score inputs should show where they came from and when. If a source was not called, say so. Never fill the gap with a guess.
 
 ### 9. Sold comps are typed in by hand — open
-Fair value uses the user's `$/acre` or `$/sqft`. There is no sold-comp list with date, price, size, and distance. Add comps only from a real source, and show confidence as low when the only input is a typed ratio.
+Value now keeps a list of sales you type: price, size, date, and distance. The range uses only those sales. A town `$/acre` or `$/sqft` still feeds the older score, and Value labels that figure as a rate, not a sale. No sold-listing feed is connected. Do not add one until the owner picks a provider.
 
 Repair costs can be typed on the Costs screen. The only published dollar table on that screen is the NAHB 2024 national average for building a new home, labelled as an estimate and kept out of the repair total. There is still no repair price for an existing house. Do not invent one.
 
