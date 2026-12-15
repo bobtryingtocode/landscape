@@ -32,6 +32,18 @@ test('a network can read listing pages until the cap, then it is told to wait', 
   assert.ok(Number(blocked.headers['Retry-After']) >= 1);
 });
 
+test('a town of assessor cards fits in the lookup limit', () => {
+  assert.ok(rate.MAX.lookup >= 150);
+  assert.equal(rate.MAX.lookup, rate.MAX.parcel);
+});
+
+test('looking at the memory cap does not use up a request', () => {
+  rate.reset();
+  const now = 1_700_000_000_000;
+  for (let i = 0; i < 5; i++) assert.equal(rate.peek('203.0.113.20', 'listings', now).ok, true);
+  assert.equal(rate.allow('203.0.113.20', 'listings', now).remaining, rate.MAX.listings - 1);
+});
+
 test('one action does not use up another, and the address comes from x-real-ip', () => {
   rate.reset();
   const now = 1_700_000_000_000;

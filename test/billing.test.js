@@ -556,6 +556,26 @@ test('billing', async t => {
     assert.equal(again.body.credits, 20);
   });
 
+  await t.test('a finished search that was never opened is saved instead of refunded in full', async () => {
+    const email = 'done-stuck@example.com';
+    const token = await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_done_stuck' });
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 20, p_reason: 'nationwide_search', p_ref: 'job/done/stuck' })).ok, true);
+    await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref, created_at) values (${u}, 'export', 'run_done', 'ds_done', 'running', 20, 'job/done/stuck', now() - interval '20 minutes')`;
+    APIFY.runs.run_done = { status: 'SUCCEEDED', defaultDatasetId: 'ds_done' };
+    APIFY.datasets.ds_done = [
+      { parcel_id: 'D1', situs_address: '9 Oak St', situs_city: 'Austin', state: 'TX', owner_name: 'Record A' },
+      { parcel_id: 'D2', situs_address: '10 Oak St', situs_city: 'Austin', state: 'TX', owner_name: 'Record B' },
+    ];
+    const r = await call({ action: 'search_jobs' }, token);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const saved = r.body.jobs.find(j => j.status === 'done');
+    assert.ok(saved, JSON.stringify(r.body.jobs));
+    assert.equal(saved.records, 2);
+    assert.equal(r.body.credits, 18);
+  });
+
   await t.test('an interrupted search does not refund credits that were already returned', async () => {
     const kim = await signIn('kim-stuck@example.com');
     const u = (await L.q`select user_id from profiles where email = 'kim-stuck@example.com'`)[0].user_id;
