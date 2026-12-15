@@ -65,14 +65,19 @@ function pay(sessionId, { paid = true } = {}) {
   }
   return s;
 }
-const AUTH = { users: {} };
+const AUTH = { users: {}, userFetches: 0, failUserWith: null };
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+const jwtTok = email => `eyJhbGciOiJub25lIn0.${Buffer.from(String(email)).toString('base64url')}.sig`;
 global.fetch = async (url, opts = {}) => {
   const u = new URL(url); const method = opts.method || 'GET';
   if (u.hostname === 'api.stripe.com') { const [st, body] = stripeApi(method, u.pathname.replace('/v1/', ''), u.searchParams, unform(opts.body)); return json(st, body); }
   if (u.hostname === 'auth.test') {
     if (u.pathname === '/auth/v1/settings') return json(200, { external: { google: true, github: false, email: true } });
-    if (u.pathname === '/auth/v1/user') { const who = AUTH.users[(opts.headers.Authorization || '').slice(7)]; return who ? json(200, who) : json(401, { msg: 'invalid JWT' }); }
+    if (u.pathname === '/auth/v1/user') {
+      AUTH.userFetches++;
+      if (AUTH.failUserWith) { const f = AUTH.failUserWith; AUTH.failUserWith = null; return json(f, { msg: 'auth down' }); }
+      const who = AUTH.users[(opts.headers.Authorization || '').slice(7)]; return who ? json(200, who) : json(401, { msg: 'invalid JWT' });
+    }
     return json(204, {});
   }
   if (u.hostname === 'api.anthropic.com') return json(200, { model: 'claude-test', content: [{ type: 'text', text: '## Property\nok' }] });
@@ -255,12 +260,12 @@ test('billing', async t => {
     assert.equal((await call({ action: 'checkout', sku: 'search20' }, carol)).status, 200);
   });
 
-  await t.test('checkout and portal accept a Supabase Auth access token (not only a Landscape session)', async () => {
+  await t.test('checkout and portal accept a Supabase Auth JWT bearer (not only a Landscape session)', async () => {
     const email = 'jwt-billing@example.com';
-    const sbTok = 'supabase-access-token-' + email;
+    const sbTok = jwtTok(email);
     const authId = crypto.randomUUID().toLowerCase();
     AUTH.users[sbTok] = { id: authId, email, email_confirmed_at: new Date().toISOString() };
-    // Bearer is the Supabase token itself — no Landscape session exchange.
+    // Bearer is a JWT-shaped Supabase access token — no Landscape session exchange.
     const c = await call({ action: 'checkout', sku: 'search20' }, sbTok);
     assert.equal(c.status, 200, JSON.stringify(c.body));
     assert.equal(c.body.url, 'https://checkout.test/pay');
@@ -278,6 +283,32 @@ test('billing', async t => {
     const row = (await L.q`select auth_user_id::text as a, stripe_customer_id from profiles where email = ${email}`)[0];
     assert.equal(row.a, authId);
     assert.match(row.stripe_customer_id, /^cus_test_/);
+  });
+
+  await t.test('opaque / expired Landscape bearers do not call Supabase Auth; Auth downtime is not a sign-in error', async () => {
+    const before = AUTH.userFetches;
+    assert.equal((await call({ action: 'me' }, 'opaque-expired-session-token-0123456789abcdef')).status, 401);
+    assert.equal(AUTH.userFetches, before, 'non-JWT bearer must not hit Auth');
+    const email = 'auth-down@example.com';
+    const sbTok = jwtTok(email);
+    AUTH.users[sbTok] = { id: crypto.randomUUID(), email, email_confirmed_at: new Date().toISOString() };
+    AUTH.failUserWith = 503;
+    const down = await call({ action: 'me' }, sbTok);
+    assert.equal(down.status, 502, JSON.stringify(down.body));
+    assert.match(String(down.body.error || ''), /auth/i);
+  });
+
+  await t.test('concurrent ensureStripeCustomer keeps the first linked customer id', async () => {
+    const helen = await signIn('helen-race@example.com');
+    const prof = (await L.q`select * from profiles where email = 'helen-race@example.com'`)[0];
+    assert.equal(prof.stripe_customer_id, null);
+    const user = { id: prof.user_id, email: prof.email };
+    const [a, b] = await Promise.all([L.ensureStripeCustomer(prof, user), L.ensureStripeCustomer(prof, user)]);
+    const final = (await L.q`select stripe_customer_id from profiles where user_id = ${prof.user_id}`)[0].stripe_customer_id;
+    assert.ok(final);
+    assert.equal(a, final);
+    assert.equal(b, final);
+    assert.equal((await call({ action: 'me' }, helen)).body.has_customer, true);
   });
 
   await t.test('the owner is never charged', async () => {
