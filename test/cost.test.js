@@ -55,6 +55,15 @@ test('the cost scripts do not mention a protected characteristic', () => {
   assert.doesNotMatch(text, /race|ethnicity|religion|disability|family status|empty nester/i);
 });
 
+test('reloading the sample set keeps typed repairs on the same sample address', () => {
+  const oldParcels = [{ id: 'old', demo: true, address: 'Sample home, Hovey Rd', town: 'Sample town' }];
+  const newParcels = [{ id: 'new', demo: true, address: 'Sample home, Hovey Rd', town: 'Sample town' }];
+  const next = finance.carryParcelStore({ old: { lines: [{ label: 'Roof', amount: 10000 }] }, gone: { lines: [] } }, oldParcels, newParcels);
+  assert.equal(next.new.lines[0].label, 'Roof');
+  assert.equal(next.old, undefined);
+  assert.equal(next.gone, undefined);
+});
+
 test('the native bundle copies the cost scripts', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'mobile', 'scripts', 'sync-www.mjs'), 'utf8');
   assert.match(src, /finance\.js/);

@@ -49,6 +49,25 @@
     ],
   };
 
+  function carryParcelStore(store, oldParcels, newParcels) {
+    const next = {};
+    const savedDemo = {};
+    const oldById = {};
+    for (const p of oldParcels || []) oldById[p.id] = p;
+    for (const id of Object.keys(store || {})) {
+      const p = oldById[id];
+      if (!p) continue;
+      if (p.demo) savedDemo[(p.address || '') + '|' + (p.town || '')] = store[id];
+      else next[id] = store[id];
+    }
+    for (const p of newParcels || []) {
+      if (!p.demo) continue;
+      const hit = savedDemo[(p.address || '') + '|' + (p.town || '')];
+      if (hit) next[p.id] = hit;
+    }
+    return next;
+  }
+
   function repairTotal(lines) {
     const rows = (lines || []).map(line => {
       const amount = entered(line && line.amount);
@@ -66,5 +85,5 @@
     return { total, count: rows.length, missing: [], rows, note: 'Estimate. This total is the sum of the repair lines you entered.' };
   }
 
-  return { DRAFT_DISCLAIMERS, NEW_HOME_COSTS, roundMoney, entered, repairTotal };
+  return { DRAFT_DISCLAIMERS, NEW_HOME_COSTS, roundMoney, entered, repairTotal, carryParcelStore };
 });
