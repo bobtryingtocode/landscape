@@ -84,6 +84,61 @@ test('the parcel page tells the reader when a public layer is missing', () => {
   assert.match(html, /id="publicLayers"/);
   assert.match(html, /Source unavailable/);
   assert.match(html, /Zillow, Realtor.com, and Redfin are not read/);
+  assert.match(html, /S\.search&&S\.search\.state/);
+  assert.match(html, /blockedListingPage\(b\.url\)/);
+  assert.match(html, /body\.action!=='place_layers'/);
   assert.match(api, /case 'place_layers'/);
   assert.match(api, /blockedListingHost/);
+  assert.match(api, /signal/);
+});
+
+test('an ArcGIS error object is a failed source, not an empty map', async () => {
+  const out = await layers.placeContext({ lon: -71.5, lat: 43.2, state: 'NH', county: 'Example' }, {
+    env: {},
+    fetchImpl: fake({
+      'hazards.fema.gov': { error: { code: 400, message: 'Failed' } },
+      'epqs.nationalmap.gov': { value: 100 },
+      'sharing/rest/search': { error: { code: 500, message: 'down' } },
+    }),
+  });
+  const flood = out.layers.find(layer => layer.name === 'FEMA flood zone');
+  const parcel = out.layers.find(layer => layer.name === 'Open parcel service');
+  assert.equal(flood.status, 'unavailable');
+  assert.doesNotMatch(flood.notice, /No mapped flood zone/);
+  assert.equal(parcel.status, 'unavailable');
+  assert.doesNotMatch(parcel.notice, /No open parcel service was found/);
+});
+
+test('a blank coordinate is not treated as zero, and a Guam point is kept', async () => {
+  const seen = [];
+  const fetchImpl = async url => {
+    seen.push(String(url));
+    return fake({
+      'geocoding.geo.census.gov': { result: { addressMatches: [{ matchedAddress: '1 Marine Corps Dr, Hagatna, GU', coordinates: { x: 144.75, y: 13.47 } }] } },
+      'hazards.fema.gov': { features: [{ attributes: { FLD_ZONE: 'X' } }] },
+      'epqs.nationalmap.gov': { value: 20 },
+      'sharing/rest/search': { results: [] },
+    })(url);
+  };
+  const out = await layers.placeContext({ address: '1 Marine Corps Dr, Hagatna, GU', lon: null, lat: '', state: 'GU', county: 'Guam' }, { env: {}, fetchImpl });
+  assert.equal(out.layers.find(layer => layer.name === 'FEMA flood zone').fields.flood_zone, 'X');
+  assert.ok(seen.some(url => url.includes('144.75')));
+  assert.equal(seen.some(url => /geometry=0(?:%2C|,)0/.test(url)), false);
+  assert.equal(layers.usablePoint(144.75, 13.47), true);
+  assert.equal(layers.usablePoint(0, 0), false);
+  assert.ok(Number.isNaN(layers.readCoord(null)));
+});
+
+test('a redirect onto a listing portal is refused before that page is read', async () => {
+  const L = require('../api/_lib');
+  const seen = [];
+  await assert.rejects(() => L.fetchPublicPage('https://example.com/list', {
+    lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    rejectUrl: layers.blockedListingHost,
+    fetchImpl: async url => {
+      seen.push(String(url));
+      return { status: 302, headers: { get: () => 'https://www.zillow.com/homedetails/1' }, body: { cancel: async () => {} } };
+    },
+  }), /terms do not allow/);
+  assert.equal(seen.some(url => url.includes('zillow.com')), false);
 });

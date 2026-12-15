@@ -6,7 +6,7 @@ Plain-language notes for the owner. Newest cycle at the top.
 
 A parcel page can check three free public sources for any US place: the FEMA flood zone, the USGS elevation, and an open county parcel service when that county publishes one. Each line names the source and the day it was read. If a source does not answer, the line says source unavailable. Nothing is filled in by guesswork. Flood and elevation are facts on the card. They do not change the score. Set `GIS_LAYERS=false` to turn these lookups off.
 
-Zillow, Realtor.com, Redfin, Trulia, and Homes.com are not read. A licensed listing feed is written up in `docs/DECISIONS.md` for you to approve. Nothing was signed and nothing was charged. What each current source covers is in `docs/DATA_COVERAGE.md`.
+Zillow, Realtor.com, Redfin, Trulia, and Homes.com are not read, including when a link redirects there. A source that answers with an error is marked unavailable. A missing map point is not treated as zero. A licensed listing feed is written up in `docs/DECISIONS.md` for you to approve. Nothing was signed and nothing was charged. What each current source covers is in `docs/DATA_COVERAGE.md`.
 
 **What was tested.** 92 automated tests passed, including billing against Postgres. Syntax check passed. The new layer tests use saved responses and do not call FEMA, USGS, Census, or ArcGIS.
 

@@ -105,9 +105,22 @@ function parseListings(html, pageUrl) {
   }
   return out;
 }
-async function publicJson(url) {
-  const u = await L.assertPublicHttpUrl(url, (host, opts) => dns.promises.lookup(host, Object.assign({ all: true }, opts || {})));
-  const r = await L.pinnedGet(u, u.pin, { headers: { Accept: 'application/json' }, timeoutMs: 12000 });
+async function publicJson(url, opts = {}) {
+  const signal = opts && opts.signal;
+  const lookup = (host, options) => {
+    const pending = dns.promises.lookup(host, Object.assign({ all: true }, options || {}));
+    if (!signal) return pending;
+    return new Promise((resolve, reject) => {
+      const fail = () => reject(Object.assign(new Error('source unavailable'), { name: 'AbortError' }));
+      if (signal.aborted) return fail();
+      const onAbort = () => fail();
+      signal.addEventListener('abort', onAbort, { once: true });
+      pending.then(value => { signal.removeEventListener('abort', onAbort); resolve(value); }, err => { signal.removeEventListener('abort', onAbort); reject(err); });
+    });
+  };
+  const u = await L.assertPublicHttpUrl(url, lookup);
+  if (signal && signal.aborted) throw Object.assign(new Error('source unavailable'), { name: 'AbortError' });
+  const r = await L.pinnedGet(u, u.pin, { headers: { Accept: 'application/json' }, timeoutMs: 12000, signal });
   const text = Buffer.from(await r.arrayBuffer()).toString('utf8');
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch (_) { body = null; }
@@ -119,7 +132,12 @@ async function listings(url) {
     e.status = 400;
     throw e;
   }
-  const page = await L.fetchPublicPage(url);
+  const page = await L.fetchPublicPage(url, { rejectUrl: layersApi.blockedListingHost });
+  if (layersApi.blockedListingHost(page.finalUrl)) {
+    const e = new Error('That site’s terms do not allow Landscape to read its listings. A licensed listing feed is a separate decision. Paste a page from a site that publishes its own listings.');
+    e.status = 400;
+    throw e;
+  }
   const found = parseListings(page.html, page.finalUrl || url);
   if (!found.length) throw new Error('No listings with an address and price were found on that page. Try the page that lists results (not a map view).');
   return found;

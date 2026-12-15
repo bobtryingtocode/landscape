@@ -25,6 +25,13 @@ function blockedListingHost(raw) {
   return BLOCKED_LISTING_HOSTS.some(h => host === h || host.endsWith('.' + h));
 }
 
+function readCoord(v) {
+  if (v == null || String(v).trim() === '') return NaN;
+  return Number(v);
+}
+function usablePoint(lon, lat) {
+  return Number.isFinite(lon) && Number.isFinite(lat) && lat >= -20 && lat <= 72 && lon >= -180 && lon <= 180 && !(lat === 0 && lon === 0);
+}
 function unavailable(name, notice) {
   return { name, status: 'unavailable', notice: notice || 'Source unavailable', fields: {} };
 }
@@ -53,6 +60,7 @@ async function getJson(url, fetchImpl) {
     }
     const body = await r.json();
     if (!body || typeof body !== 'object') throw new Error('source unavailable');
+    if (body.error && typeof body.error === 'object') throw new Error('source unavailable');
     return body;
   } finally {
     clearTimeout(timer);
@@ -65,7 +73,8 @@ function pointOf(body) {
   const lon = Number(match.coordinates.x);
   const lat = Number(match.coordinates.y);
   if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
-  if (lat < 17 || lat > 72 || lon < -180 || lon > -60) return null;
+  // Includes territories east of the antimeridian (Guam, the Northern Marianas, the western Aleutians) and American Samoa.
+  if (lat < -20 || lat > 72 || lon < -180 || lon > 180 || (lat === 0 && lon === 0)) return null;
   return { lon, lat, matched: text(match.matchedAddress, 240) };
 }
 
@@ -216,9 +225,11 @@ async function placeContext(input, deps) {
   if (!fetchImpl) return { available: false, notice: 'Source unavailable', layers: [] };
   if (!layersEnabled(deps.env)) return { available: false, notice: 'Public map layers are turned off.', layers: [] };
   const layers = [];
-  let lon = Number(src.lon);
-  let lat = Number(src.lat);
-  if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+  const lonIn = readCoord(src.lon);
+  const latIn = readCoord(src.lat);
+  let lon = lonIn;
+  let lat = latIn;
+  if (!usablePoint(lon, lat)) {
     const geo = await censusGeocode(src.address, fetchImpl);
     layers.push({
       name: 'Census location',
@@ -247,5 +258,5 @@ async function placeContext(input, deps) {
 }
 
 module.exports = {
-  layersEnabled, blockedListingHost, placeContext, parcelFields, serviceUrl, CENSUS, FEMA_LAYER, USGS, ARCGIS_SEARCH,
+  layersEnabled, blockedListingHost, placeContext, parcelFields, serviceUrl, readCoord, usablePoint, CENSUS, FEMA_LAYER, USGS, ARCGIS_SEARCH,
 };

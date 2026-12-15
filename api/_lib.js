@@ -888,6 +888,7 @@ async function fetchPublicPage(raw, deps = {}) {
   const pageHeaders = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9' };
   let current = raw;
   for (let hop = 0; hop < 4; hop++) {
+    if (deps.rejectUrl && deps.rejectUrl(current)) throw Object.assign(new Error('That site’s terms do not allow Landscape to read its listings. A licensed listing feed is a separate decision. Paste a page from a site that publishes its own listings.'), { status: 400 });
     const u = await assertPublicHttpUrl(current, lookup);
     const pin = u.pin;
     const ctrl = new AbortController();
