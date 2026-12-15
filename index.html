@@ -488,17 +488,17 @@ function marketValue(p){
  if(home&&s.ppsf)return {v:s.ppsf*p.sqft+(s.ppa?s.ppa*Math.max(0,(p.acres||0)-1)*0.4:0),basis:'town $/sq ft comp'};
  if(!home&&s.ppa&&p.acres)return {v:s.ppa*p.acres,basis:'town $/acre comp'};
  if(p.assessed_total)return {v:p.assessed_total*(s.ratio||1),basis:'assessed × ratio'};
- if(p.assessed_land)return {v:p.assessed_land*(s.ratio||1),basis:'assessed land × ratio'};
+ if(!home&&p.assessed_land)return {v:p.assessed_land*(s.ratio||1),basis:'assessed land × ratio'};
  if(p.ask)return {v:p.ask,basis:'ask (no comp)'};
  return {v:0,basis:'unknown'};
 }
 function targetPrice(p){
  if(p.listed&&p.ask)return p.ask;
- return marketValue(p).v||(p.assessed_total||p.assessed_land||0)*(S.search.ratio||1)||0;
+ return marketValue(p).v||(p.assessed_total||((p.sqft||0)>0?0:p.assessed_land)||0)*(S.search.ratio||1)||0;
 }
 function dealScore(p){
  const s=S.search,w=S.weights,home=(p.sqft||0)>0;const mv=marketValue(p),price=targetPrice(p);const sub={},flags=[];
- if(price&&mv.v&&mv.basis!=='ask (no comp)'){const r=price/mv.v;sub.price=clamp(Math.round(r<=.8?100:r>=1.35?5:100-(r-.8)*173),5,100);if(r>1.1)flags.push('Ask is '+Math.round((r-1)*100)+'% above market estimate ('+mv.basis+')');const roll=p.assessed_total||p.assessed_land;if(roll&&price<roll)sub.price=clamp(sub.price+8,0,100);}
+ if(price&&mv.v&&mv.basis!=='ask (no comp)'){const r=price/mv.v;sub.price=clamp(Math.round(r<=.8?100:r>=1.35?5:100-(r-.8)*173),5,100);if(r>1.1)flags.push('Ask is '+Math.round((r-1)*100)+'% above market estimate ('+mv.basis+')');const roll=p.assessed_total||(home?0:p.assessed_land);if(roll&&price<roll)sub.price=clamp(sub.price+8,0,100);}
  else{sub.price=45;flags.push('No market comp — enter $/acre or $/sq ft on Search to rate price')}
  if(!home&&(mv.basis==='assessed × ratio'||mv.basis==='assessed land × ratio')&&p.acres>=1&&(p.assessed_total||p.assessed_land)/p.acres<15000){sub.price=45;flags.push('Assessed at '+fmt((p.assessed_total||p.assessed_land)/p.acres)+'/acre — looks like current-use land, not market value. Enter a town $/acre comp on Search.')}
  if(s.budget&&price>s.budget){sub.price=Math.round(sub.price*.6);flags.push('Over your budget by '+fmt(price-s.budget))}
