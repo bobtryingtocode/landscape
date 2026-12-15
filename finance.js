@@ -139,14 +139,18 @@
 
   function savedRepairTotal(sheet) {
     const lines = sheet && sheet.lines;
-    if (!lines || !lines.length) return { total: null, incomplete: false };
+    if (!lines || !lines.length) return { total: null, incomplete: false, negative: false, blank: false };
     let sum = 0;
+    let blank = false;
+    let negative = false;
     for (const line of lines) {
       const n = entered(line && line.amount);
-      if (n == null || n < 0) return { total: null, incomplete: true };
+      if (n == null) { blank = true; continue; }
+      if (n < 0) { negative = true; continue; }
       sum += n;
     }
-    return { total: roundMoney(sum), incomplete: false };
+    if (blank || negative) return { total: null, incomplete: true, negative, blank };
+    return { total: roundMoney(sum), incomplete: false, negative: false, blank: false };
   }
 
   function returnContext(parcel, stores) {
@@ -161,6 +165,8 @@
       monthlyPayment: loan ? loan.monthly : null,
       repairTotal: repairs.total,
       repairIncomplete: repairs.incomplete,
+      repairNegative: repairs.negative,
+      repairBlank: repairs.blank,
     };
   }
 

@@ -46,6 +46,18 @@ test('a typed rent uses a value the user already figured, and not a made-up rent
   assert.equal(paid.yearly, 22754.4);
 });
 
+test('a negative repair is not described as a blank line', () => {
+  const ctx = finance.returnContext({}, { costs: { lines: [{ label: 'Roof', amount: -1 }] } });
+  assert.equal(ctx.repairTotal, null);
+  assert.equal(ctx.repairNegative, true);
+  const html = screen.page({ address: 'Lot' }, {}, { missingIncome: [] }, ctx);
+  assert.match(html, /cannot be negative/);
+  assert.doesNotMatch(html, /still blank/);
+  const blank = finance.returnContext({}, { costs: { lines: [{ label: 'Roof', amount: null }] } });
+  assert.equal(blank.repairBlank, true);
+  assert.equal(blank.repairNegative, false);
+});
+
 test('the screen leaves rent blank and does not show the draft legal sentence', () => {
   const result = finance.dealReturns({});
   const html = screen.page({ address: 'Sample home, Hovey Rd' }, { rentAnnual: null, vacancyPercent: null }, result, {});

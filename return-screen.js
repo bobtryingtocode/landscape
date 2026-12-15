@@ -51,9 +51,11 @@
       : 'No payment is saved on this parcel.';
     const repairs = c.repairTotal != null
       ? 'Repairs you entered: ' + money(c.repairTotal) + '. That is not a yearly operating expense, so it is not subtracted here.'
-      : (c.repairIncomplete
-        ? 'A repair list is saved, but a line is still blank, so there is no repair total.'
-        : 'No repair total is saved on this parcel.');
+      : (c.repairNegative
+        ? 'A repair amount is negative, so there is no repair total. A repair amount cannot be negative.'
+        : (c.repairIncomplete
+          ? 'A repair list is saved, but a line is still blank, so there is no repair total.'
+          : 'No repair total is saved on this parcel.'));
     return '<div class="card" style="margin-top:1rem"><h3>Already on this deal</h3><p>' + esc(value) + '</p><p>' + esc(pay) + '</p><p>' + esc(repairs) + '</p></div>';
   }
   function formHtml(sheet) {
