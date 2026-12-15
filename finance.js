@@ -11,6 +11,7 @@
   const DRAFT_DISCLAIMERS = {
     value: 'Draft, not approved: This value is an estimate from the comps supplied here. It is not an appraisal.',
     returns: 'Draft, not approved: Returns are a planning estimate. They are not tax, legal, or investment advice.',
+    payment: 'Draft, not approved: The payment is for planning. It is not a loan offer or a commitment to lend.',
   };
 
   function roundMoney(n) {
@@ -32,11 +33,21 @@
     if (principal < 0 || annualRatePercent < 0 || years <= 0) return null;
     const months = Math.round(years * 12);
     if (months <= 0) return null;
-    if (principal === 0) return { payment: 0, months };
-    if (annualRatePercent === 0) return { payment: roundMoney(principal / months), months };
+    const formula = 'Payment = loan × monthly rate × (1 + monthly rate) ^ months ÷ ((1 + monthly rate) ^ months − 1). At 0% interest the payment is the loan divided by the number of months.';
+    if (principal === 0) return { payment: 0, totalInterest: 0, totalPaid: 0, months, formula };
+    if (annualRatePercent === 0) {
+      const payment = roundMoney(principal / months);
+      return { payment, totalInterest: 0, totalPaid: roundMoney(principal), months, formula };
+    }
     const r = (annualRatePercent / 100) / 12;
     const growth = Math.pow(1 + r, months);
-    return { payment: roundMoney(principal * (r * growth) / (growth - 1)), months };
+    const raw = principal * (r * growth) / (growth - 1);
+    if (!Number.isFinite(raw)) return null;
+    const payment = roundMoney(raw);
+    const totalPaid = roundMoney(payment * months);
+    const totalInterest = roundMoney(totalPaid - principal);
+    if (payment == null || totalPaid == null || totalInterest == null) return null;
+    return { payment, totalInterest, totalPaid, months, formula };
   }
 
   function netOperatingIncome(input) {
@@ -76,11 +87,25 @@
     const downPercent = entered(deal.downPercent);
     let down = entered(deal.downPayment);
     if (down == null && price != null && downPercent != null) down = roundMoney(price * downPercent / 100);
-    if (price == null || down == null || rate == null || rate < 0 || years == null || years <= 0) return null;
+    if (price == null || price < 0 || down == null || down < 0 || rate == null || rate < 0 || years == null || years <= 0) return null;
     const loan = roundMoney(Math.max(0, price - down));
     const pi = monthlyPrincipalAndInterest(loan, rate, years);
-    if (!pi) return null;
+    if (!pi || pi.payment == null) return null;
     return { yearly: roundMoney(pi.payment * 12), monthly: pi.payment };
+  }
+
+  function syncSavedLoan(sheet, yearlyLoan) {
+    const next = Object.assign({}, sheet || {});
+    if (!next.loanSource || next.loanSource === 'Payment you entered') {
+      if (yearlyLoan != null) {
+        next.yearlyLoanPayment = yearlyLoan;
+        next.loanSource = 'Payment you entered';
+      } else if (next.loanSource === 'Payment you entered') {
+        next.yearlyLoanPayment = null;
+        next.loanSource = '';
+      }
+    }
+    return next;
   }
 
   function savedRepairTotal(sheet) {
@@ -192,9 +217,139 @@
     return { rows, range, subjectSqft, perSqft };
   }
 
+  function flipProfit(input) {
+    const d = input || {};
+    const fields = ['arv', 'purchase', 'repairs', 'buyingAndHolding', 'sellingCostRate'];
+    for (const key of fields) if (!Number.isFinite(d[key]) || d[key] < 0) return null;
+    const sellingCosts = roundMoney(d.arv * d.sellingCostRate);
+    const profit = roundMoney(d.arv - d.purchase - d.repairs - d.buyingAndHolding - sellingCosts);
+    return { profit, sellingCosts, formula: 'Profit = after-repair value − purchase − repairs − buying and holding costs − selling costs. Selling costs are the after-repair value times the selling-cost rate.' };
+  }
+
+  function maxOfferByRule(arv, repairs, rule) {
+    const share = rule == null ? 0.7 : rule;
+    if (!Number.isFinite(arv) || !Number.isFinite(repairs) || !Number.isFinite(share)) return null;
+    if (arv < 0 || repairs < 0 || share < 0) return null;
+    return { offer: roundMoney(arv * share - repairs), rule: share, formula: 'Maximum offer = after-repair value × rule − repairs. The 70% rule uses 0.70.' };
+  }
+
+  const LOAN_PRESETS = [
+    { id: 'conventional', label: 'Conventional', years: 30, downPercent: 20, source: 'Consumer Financial Protection Bureau: private mortgage insurance is usually required when the down payment is under 20%.', sourceUrl: 'https://www.consumerfinance.gov/ask-cfpb/what-is-private-mortgage-insurance-en-122/', reviewed: '2026-12-15' },
+    { id: 'fha', label: 'FHA', years: 30, downPercent: 3.5, source: 'HUD and the Consumer Financial Protection Bureau: an FHA purchase can be as little as 3.5% down. Landscape does not look at a credit score, and it does not fill in a mortgage-insurance premium.', sourceUrl: 'https://www.consumerfinance.gov/owning-a-home/fha-loans/', reviewed: '2026-12-15' },
+    { id: 'va', label: 'VA', years: 30, downPercent: 0, source: 'U.S. Department of Veterans Affairs: a VA purchase loan can be made with no down payment. Landscape does not decide who is eligible.', sourceUrl: 'https://www.va.gov/housing-assistance/home-loans/', reviewed: '2026-12-15' },
+    { id: 'usda', label: 'USDA', years: 30, downPercent: 0, source: 'USDA Rural Development: the guaranteed home loan can be 100% financing in an eligible area. Confirm the area yourself. Landscape does not guess it.', sourceUrl: 'https://www.rd.usda.gov/programs-services/single-family-housing-programs/single-family-housing-guaranteed-loan-program', reviewed: '2026-12-15' },
+    { id: 'jumbo', label: 'Above conforming limit', years: 30, downPercent: 20, source: 'FHFA, 25 November 2025: the 2026 baseline conforming limit for a one-unit home is $832,750 in most counties. High-cost counties are higher. This is the national baseline, not a county lookup.', sourceUrl: 'https://www.fhfa.gov/news/news-release/fhfa-announces-conforming-loan-limit-values-for-2026', reviewed: '2026-12-15' },
+  ];
+  const CONFORMING_BASELINE_2026 = 832750;
+
+  function nonNegative(n) {
+    if (n == null) return { value: null, negative: false };
+    if (n < 0) return { value: null, negative: true };
+    return { value: n, negative: false };
+  }
+
+  function dealPayment(input) {
+    const d = input || {};
+    const priceIn = nonNegative(entered(d.price));
+    const rate = entered(d.annualRatePercent);
+    const years = entered(d.years);
+    const downPercentIn = nonNegative(entered(d.downPercent));
+    const downIn = nonNegative(entered(d.downPayment));
+    const price = priceIn.value;
+    let down = downIn.value;
+    if (down == null && !downIn.negative && price != null && downPercentIn.value != null) down = roundMoney(price * downPercentIn.value / 100);
+    const loan = price != null && down != null ? roundMoney(Math.max(0, price - down)) : null;
+    const piRaw = loan != null && rate != null && years != null && years > 0 ? monthlyPrincipalAndInterest(loan, rate, years) : null;
+    const pi = piRaw && piRaw.payment != null ? piRaw : null;
+    const housing = [
+      ['property tax', nonNegative(entered(d.taxAnnual)), 'year'],
+      ['home insurance', nonNegative(entered(d.insuranceMonthly)), 'month'],
+      ['mortgage insurance', nonNegative(entered(d.mortgageInsuranceMonthly)), 'month'],
+      ['association fees', nonNegative(entered(d.hoaMonthly)), 'month'],
+      ['flood insurance', nonNegative(entered(d.floodMonthly)), 'month'],
+    ];
+    const rejected = [];
+    if (priceIn.negative) rejected.push('purchase price');
+    if (downIn.negative || downPercentIn.negative) rejected.push('down payment');
+    const missingHousing = [];
+    let housingMonthly = 0;
+    for (const [name, item, unit] of housing) {
+      if (item.negative) { rejected.push(name); missingHousing.push(name + ' of zero or more'); continue; }
+      if (item.value == null) { missingHousing.push(name); continue; }
+      housingMonthly += unit === 'year' ? item.value / 12 : item.value;
+    }
+    const monthlyTotal = pi && !missingHousing.length ? roundMoney(pi.payment + housingMonthly) : null;
+    const cashNamed = [
+      ['down payment', downIn.negative ? { value: null, negative: true } : { value: down, negative: false }],
+      ['closing costs', nonNegative(entered(d.closingCosts))],
+      ['prepaid items', nonNegative(entered(d.prepaids))],
+      ['reserves', nonNegative(entered(d.reserves))],
+      ['seller credits', nonNegative(entered(d.sellerCredits))],
+    ];
+    const cashParts = [];
+    for (const [name, item] of cashNamed) {
+      if (item.negative) { rejected.push(name); cashParts.push([name + ' of zero or more', null]); }
+      else cashParts.push([name, item.value]);
+    }
+    const pointsIn = nonNegative(entered(d.points));
+    let pointsCost = null;
+    if (pointsIn.negative) {
+      rejected.push('points');
+      cashParts.push(['points of zero or more', null]);
+    } else if (pointsIn.value == null) cashParts.push(['points', null]);
+    else if (pointsIn.value === 0) { pointsCost = 0; cashParts.push(['points', 0]); }
+    else if (loan == null) cashParts.push(['a loan amount to price the points', null]);
+    else { pointsCost = roundMoney(loan * pointsIn.value / 100); cashParts.push(['points', pointsCost]); }
+    const missingCash = cashParts.filter(([, n]) => n == null).map(([name]) => name);
+    let cashToClose = null;
+    if (!missingCash.length) cashToClose = roundMoney(cashParts.reduce((sum, [name, n]) => sum + (name === 'seller credits' ? -n : n), 0));
+    const missingForPayment = [];
+    if (priceIn.negative) missingForPayment.push('a purchase price of zero or more');
+    else if (price == null) missingForPayment.push('a purchase price');
+    if (downIn.negative || downPercentIn.negative) missingForPayment.push('a down payment of zero or more');
+    else if (down == null) missingForPayment.push('a down payment');
+    if (rate == null || rate < 0) missingForPayment.push('an interest rate of zero or more');
+    const termMonths = years == null ? 0 : Math.round(years * 12);
+    if (years == null || years <= 0 || termMonths <= 0) missingForPayment.push('a term of at least one month');
+    if (pi == null && !missingForPayment.length) missingForPayment.push('a payment that can be calculated from these inputs');
+    const extraIn = nonNegative(entered(d.extraMonthly));
+    const extraMonthly = extraIn.value;
+    if (extraIn.negative) rejected.push('extra principal');
+    const seen = {};
+    const uniqueRejected = rejected.filter(name => (seen[name] ? false : (seen[name] = true)));
+    let balanceHits80Month = null;
+    let alreadyAt80 = false;
+    if (pi && price > 0 && loan > 0 && rate != null && rate >= 0) {
+      const target = price * 0.8;
+      if (loan <= target) alreadyAt80 = true;
+      else {
+        let bal = loan;
+        const r = (rate / 100) / 12;
+        const extra = extraMonthly || 0;
+        for (let m = 1; m <= pi.months; m++) {
+          const interest = bal * r;
+          const due = pi.payment + extra;
+          if (due <= interest) break;
+          bal = bal - (due - interest);
+          if (bal <= target) { balanceHits80Month = m; break; }
+        }
+      }
+    }
+    return {
+      price, down, loan, pi, monthlyTotal, missingHousing, missingForPayment, cashToClose, missingCash, pointsCost, rejected: uniqueRejected,
+      extraMonthly,
+      aboveBaseline: loan != null && loan > CONFORMING_BASELINE_2026,
+      baselineLimit: CONFORMING_BASELINE_2026,
+      balanceHits80Month,
+      alreadyAt80,
+      formula: 'Principal and interest use the standard fixed-payment formula. The monthly total adds tax, insurance, mortgage insurance, association fees, and flood insurance only when each of those is entered. Cash at closing adds the down payment, closing costs, prepaids, reserves, and points, then subtracts seller credits.',
+    };
+  }
+
   return {
     DRAFT_DISCLAIMERS, roundMoney, entered, adjustComp, valueFromComps, valueSheet,
     monthlyPrincipalAndInterest, netOperatingIncome, capRate, cashOnCash, debtCoverageRatio,
-    yearlyFromPaymentDeal, savedRepairTotal, returnContext, dealReturns,
+    yearlyFromPaymentDeal, syncSavedLoan, savedRepairTotal, returnContext, dealReturns,
+    flipProfit, maxOfferByRule, LOAN_PRESETS, CONFORMING_BASELINE_2026, dealPayment,
   };
 });
