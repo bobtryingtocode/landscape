@@ -2,6 +2,10 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Payment on a deal — 15 December 2026
+
+Open any parcel and tap Payment. You see a monthly principal-and-interest estimate once you type an interest rate, and the cash you would need at closing once every closing line is filled in, including zeros. The rate is never filled in for you. Taxes and insurance stay out of the monthly number until you enter them. The assessor total is shown and is not used as the price unless you tap that button. Loan presets only set a down payment and a term, and each one names its public source. The other deal tabs are empty on purpose. The draft legal sentences are still not shown.
+
 ## Cycle 1 — 15 December 2026
 
 **What exists.** A research app for parcels you add yourself or pull in New Hampshire, with deal and sell-likelihood scores, offer ideas, and a letter draft. Sign-in, credits, and Stripe are built. Nationwide records, sign-in email, and Claude are off in production until you set the keys. Stripe is in test mode, not live. The full map of screens and gaps is in `docs/STATE.md`.

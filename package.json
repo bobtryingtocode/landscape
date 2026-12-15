@@ -9,7 +9,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "check": "node --check api/_lib.js && node --check api/landscape.js && node --check api/health.js && node --check api/stripe-webhook.js && node --check api/auth-native-callback.js && node --check sw.js && node --check test/billing.test.js && node --check test/ssrf.test.js && node --check test/ui-safety.test.js"
+    "check": "node --check api/_lib.js && node --check api/landscape.js && node --check api/health.js && node --check api/stripe-webhook.js && node --check api/auth-native-callback.js && node --check sw.js && node --check finance.js && node --check deal-screen.js && node --check test/billing.test.js && node --check test/ssrf.test.js && node --check test/ui-safety.test.js && node --check test/finance.test.js && node --check test/deal-screen.test.js"
   },
   "devDependencies": {
     "@supabase/supabase-js": "2.49.8"

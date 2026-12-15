@@ -4,7 +4,7 @@ Cycle 1 audit, 15 December 2026. This describes the repository as it is, checked
 
 ## What this is
 
-Landscape is a single-page web app for people researching land and homes, on the market and off. A buyer can score a parcel, see why, and draft an offer or a letter. An agent can switch into an agent voice for the same letter. Nationwide owner records are metered with credits and Stripe. New Hampshire parcel and assessor pulls do not use credits.
+Landscape is a single-page web app for people researching land and homes, on the market and off. A buyer can score a parcel, see why, draft an offer and a letter, and open a Payment screen on that parcel. The payment is an estimate from numbers the user types. The interest rate is not filled in. Other deal tabs (value, costs, returns, compare) are not built yet. An agent can switch into an agent voice for the same letter. Nationwide owner records are metered with credits and Stripe. New Hampshire parcel and assessor pulls do not use credits.
 
 There is no separate frontend build. `index.html` is the app. `api/` is four Vercel functions. Postgres (Neon in production today; Supabase is also supported) holds accounts, sessions, credits, and search jobs.
 
