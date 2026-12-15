@@ -125,6 +125,25 @@ test('a payment stays blank until the rate is typed, and missing tax is not trea
   const jumbo = finance.dealPayment({ price: 1000000, downPercent: 0, years: 30, annualRatePercent: 6.5, taxAnnual: 0, insuranceMonthly: 0, mortgageInsuranceMonthly: 0, hoaMonthly: 0, floodMonthly: 0, closingCosts: 0, prepaids: 0, reserves: 0, sellerCredits: 0, points: 0 });
   assert.equal(jumbo.aboveBaseline, true);
   assert.equal(jumbo.baselineLimit, 832750);
+  const pointsOnly = finance.dealPayment({ points: 1, closingCosts: 0, prepaids: 0, reserves: 0, sellerCredits: 0, downPayment: 0 });
+  assert.equal(pointsOnly.cashToClose, null);
+  assert.equal(pointsOnly.missingCash.includes('points'), false);
+  assert.ok(pointsOnly.missingCash.includes('a loan amount to price the points'));
+  const overflow = finance.dealPayment({ price: 300000, downPercent: 20, years: 100, annualRatePercent: 100000, taxAnnual: 0, insuranceMonthly: 0, mortgageInsuranceMonthly: 0, hoaMonthly: 0, floodMonthly: 0 });
+  assert.equal(overflow.pi, null);
+  assert.ok(overflow.missingForPayment.some(item => item.indexOf('calculated') >= 0));
+  const negativeDown = finance.dealPayment({ price: 100000, downPayment: -50000, years: 30, annualRatePercent: 6.5 });
+  assert.equal(negativeDown.pi, null);
+  assert.equal(negativeDown.loan, null);
+  assert.ok(negativeDown.rejected.includes('down payment'));
+  const kept = finance.syncSavedLoan({ yearlyLoanPayment: 22754.4, loanSource: 'Payment you entered' }, 22754.4);
+  assert.equal(kept.yearlyLoanPayment, 22754.4);
+  const cleared = finance.syncSavedLoan({ yearlyLoanPayment: 22754.4, loanSource: 'Payment you entered' }, null);
+  assert.equal(cleared.yearlyLoanPayment, null);
+  assert.equal(cleared.loanSource, '');
+  const typedLoan = finance.syncSavedLoan({ yearlyLoanPayment: 100, loanSource: 'You' }, null);
+  assert.equal(typedLoan.yearlyLoanPayment, 100);
+  assert.equal(typedLoan.loanSource, 'You');
 });
 
 test('loan presets set a down payment and a term, and never an interest rate', () => {

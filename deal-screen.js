@@ -21,7 +21,7 @@
   }
   function field(id, label, value, hint) {
     const shown = value == null ? '' : String(value);
-    return '<label class="field" for="' + id + '"><span>' + esc(label) + '</span><input id="' + id + '" inputmode="decimal" value="' + esc(shown) + '">' + (hint ? '<span class="small muted">' + esc(hint) + '</span>' : '') + '</label>';
+    return '<label class="field" for="' + id + '"><span>' + esc(label) + '</span><input id="' + id + '" inputmode="decimal" value="' + esc(shown) + '">' + (hint ? '<span class="small muted" id="' + id + '-hint">' + esc(hint) + '</span>' : '') + '</label>';
   }
   function resultHtml(result, preset) {
     const pi = result && result.pi;
@@ -50,6 +50,7 @@
       + '<h3 style="margin-top:1rem">Cash you need at closing</h3><p class="deal-hero num" style="font-size:clamp(1.6rem,6vw,2.4rem)">' + cash + '</p><p class="small">' + esc(cashNote) + '</p>'
       + (limit ? '<p class="small">' + esc(limit) + '</p>' : '')
       + (eighty ? '<p class="small">' + esc(eighty) + '</p>' : '')
+      + ((result.rejected && result.rejected.length) ? '<p class="small">These amounts cannot be negative, so they are not used: ' + esc(result.rejected.join(', ')) + '.</p>' : '')
       + (preset ? '<p class="small muted">Preset: ' + esc(preset.label) + '. ' + esc(preset.source) + ' Reviewed ' + esc(preset.reviewed) + '. <a href="' + esc(preset.sourceUrl) + '" target="_blank" rel="noopener">Source</a></p>' : '')
       + '</div>';
   }

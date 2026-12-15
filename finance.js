@@ -41,9 +41,12 @@
     }
     const r = (annualRatePercent / 100) / 12;
     const growth = Math.pow(1 + r, months);
-    const payment = roundMoney(principal * (r * growth) / (growth - 1));
+    const raw = principal * (r * growth) / (growth - 1);
+    if (!Number.isFinite(raw)) return null;
+    const payment = roundMoney(raw);
     const totalPaid = roundMoney(payment * months);
     const totalInterest = roundMoney(totalPaid - principal);
+    if (payment == null || totalPaid == null || totalInterest == null) return null;
     return { payment, totalInterest, totalPaid, months, formula };
   }
 
@@ -84,11 +87,25 @@
     const downPercent = entered(deal.downPercent);
     let down = entered(deal.downPayment);
     if (down == null && price != null && downPercent != null) down = roundMoney(price * downPercent / 100);
-    if (price == null || down == null || rate == null || rate < 0 || years == null || years <= 0) return null;
+    if (price == null || price < 0 || down == null || down < 0 || rate == null || rate < 0 || years == null || years <= 0) return null;
     const loan = roundMoney(Math.max(0, price - down));
     const pi = monthlyPrincipalAndInterest(loan, rate, years);
-    if (!pi) return null;
+    if (!pi || pi.payment == null) return null;
     return { yearly: roundMoney(pi.payment * 12), monthly: pi.payment };
+  }
+
+  function syncSavedLoan(sheet, yearlyLoan) {
+    const next = Object.assign({}, sheet || {});
+    if (!next.loanSource || next.loanSource === 'Payment you entered') {
+      if (yearlyLoan != null) {
+        next.yearlyLoanPayment = yearlyLoan;
+        next.loanSource = 'Payment you entered';
+      } else if (next.loanSource === 'Payment you entered') {
+        next.yearlyLoanPayment = null;
+        next.loanSource = '';
+      }
+    }
+    return next;
   }
 
   function savedRepairTotal(sheet) {
@@ -225,52 +242,81 @@
   ];
   const CONFORMING_BASELINE_2026 = 832750;
 
+  function nonNegative(n) {
+    if (n == null) return { value: null, negative: false };
+    if (n < 0) return { value: null, negative: true };
+    return { value: n, negative: false };
+  }
+
   function dealPayment(input) {
     const d = input || {};
-    const price = entered(d.price);
+    const priceIn = nonNegative(entered(d.price));
     const rate = entered(d.annualRatePercent);
     const years = entered(d.years);
-    const downPercent = entered(d.downPercent);
-    let down = entered(d.downPayment);
-    if (down == null && price != null && downPercent != null) down = roundMoney(price * downPercent / 100);
+    const downPercentIn = nonNegative(entered(d.downPercent));
+    const downIn = nonNegative(entered(d.downPayment));
+    const price = priceIn.value;
+    let down = downIn.value;
+    if (down == null && !downIn.negative && price != null && downPercentIn.value != null) down = roundMoney(price * downPercentIn.value / 100);
     const loan = price != null && down != null ? roundMoney(Math.max(0, price - down)) : null;
-    const pi = loan != null && rate != null && years != null && years > 0 ? monthlyPrincipalAndInterest(loan, rate, years) : null;
+    const piRaw = loan != null && rate != null && years != null && years > 0 ? monthlyPrincipalAndInterest(loan, rate, years) : null;
+    const pi = piRaw && piRaw.payment != null ? piRaw : null;
     const housing = [
-      ['property tax', entered(d.taxAnnual), 'year'],
-      ['home insurance', entered(d.insuranceMonthly), 'month'],
-      ['mortgage insurance', entered(d.mortgageInsuranceMonthly), 'month'],
-      ['association fees', entered(d.hoaMonthly), 'month'],
-      ['flood insurance', entered(d.floodMonthly), 'month'],
+      ['property tax', nonNegative(entered(d.taxAnnual)), 'year'],
+      ['home insurance', nonNegative(entered(d.insuranceMonthly)), 'month'],
+      ['mortgage insurance', nonNegative(entered(d.mortgageInsuranceMonthly)), 'month'],
+      ['association fees', nonNegative(entered(d.hoaMonthly)), 'month'],
+      ['flood insurance', nonNegative(entered(d.floodMonthly)), 'month'],
     ];
-    const missingHousing = housing.filter(([, n]) => n == null).map(([name]) => name);
+    const rejected = [];
+    if (priceIn.negative) rejected.push('purchase price');
+    if (downIn.negative || downPercentIn.negative) rejected.push('down payment');
+    const missingHousing = [];
     let housingMonthly = 0;
-    for (const [, n, unit] of housing) {
-      if (n == null) continue;
-      housingMonthly += unit === 'year' ? n / 12 : n;
+    for (const [name, item, unit] of housing) {
+      if (item.negative) { rejected.push(name); missingHousing.push(name + ' of zero or more'); continue; }
+      if (item.value == null) { missingHousing.push(name); continue; }
+      housingMonthly += unit === 'year' ? item.value / 12 : item.value;
     }
     const monthlyTotal = pi && !missingHousing.length ? roundMoney(pi.payment + housingMonthly) : null;
-    const cashParts = [
-      ['down payment', down],
-      ['closing costs', entered(d.closingCosts)],
-      ['prepaid items', entered(d.prepaids)],
-      ['reserves', entered(d.reserves)],
-      ['seller credits', entered(d.sellerCredits)],
+    const cashNamed = [
+      ['down payment', downIn.negative ? { value: null, negative: true } : { value: down, negative: false }],
+      ['closing costs', nonNegative(entered(d.closingCosts))],
+      ['prepaid items', nonNegative(entered(d.prepaids))],
+      ['reserves', nonNegative(entered(d.reserves))],
+      ['seller credits', nonNegative(entered(d.sellerCredits))],
     ];
-    const points = entered(d.points);
-    const pointsCost = points != null && loan != null ? roundMoney(loan * points / 100) : null;
-    if (points == null) cashParts.push(['points', null]);
-    else cashParts.push(['points', pointsCost]);
+    const cashParts = [];
+    for (const [name, item] of cashNamed) {
+      if (item.negative) { rejected.push(name); cashParts.push([name + ' of zero or more', null]); }
+      else cashParts.push([name, item.value]);
+    }
+    const pointsIn = nonNegative(entered(d.points));
+    let pointsCost = null;
+    if (pointsIn.negative) {
+      rejected.push('points');
+      cashParts.push(['points of zero or more', null]);
+    } else if (pointsIn.value == null) cashParts.push(['points', null]);
+    else if (pointsIn.value === 0) { pointsCost = 0; cashParts.push(['points', 0]); }
+    else if (loan == null) cashParts.push(['a loan amount to price the points', null]);
+    else { pointsCost = roundMoney(loan * pointsIn.value / 100); cashParts.push(['points', pointsCost]); }
     const missingCash = cashParts.filter(([, n]) => n == null).map(([name]) => name);
     let cashToClose = null;
     if (!missingCash.length) cashToClose = roundMoney(cashParts.reduce((sum, [name, n]) => sum + (name === 'seller credits' ? -n : n), 0));
     const missingForPayment = [];
-    if (price == null) missingForPayment.push('a purchase price');
-    if (down == null) missingForPayment.push('a down payment');
+    if (priceIn.negative) missingForPayment.push('a purchase price of zero or more');
+    else if (price == null) missingForPayment.push('a purchase price');
+    if (downIn.negative || downPercentIn.negative) missingForPayment.push('a down payment of zero or more');
+    else if (down == null) missingForPayment.push('a down payment');
     if (rate == null || rate < 0) missingForPayment.push('an interest rate of zero or more');
     const termMonths = years == null ? 0 : Math.round(years * 12);
     if (years == null || years <= 0 || termMonths <= 0) missingForPayment.push('a term of at least one month');
     if (pi == null && !missingForPayment.length) missingForPayment.push('a payment that can be calculated from these inputs');
-    const extraMonthly = entered(d.extraMonthly);
+    const extraIn = nonNegative(entered(d.extraMonthly));
+    const extraMonthly = extraIn.value;
+    if (extraIn.negative) rejected.push('extra principal');
+    const seen = {};
+    const uniqueRejected = rejected.filter(name => (seen[name] ? false : (seen[name] = true)));
     let balanceHits80Month = null;
     let alreadyAt80 = false;
     if (pi && price > 0 && loan > 0 && rate != null && rate >= 0) {
@@ -290,7 +336,7 @@
       }
     }
     return {
-      price, down, loan, pi, monthlyTotal, missingHousing, missingForPayment, cashToClose, missingCash, pointsCost,
+      price, down, loan, pi, monthlyTotal, missingHousing, missingForPayment, cashToClose, missingCash, pointsCost, rejected: uniqueRejected,
       extraMonthly,
       aboveBaseline: loan != null && loan > CONFORMING_BASELINE_2026,
       baselineLimit: CONFORMING_BASELINE_2026,
@@ -303,7 +349,7 @@
   return {
     DRAFT_DISCLAIMERS, roundMoney, entered, adjustComp, valueFromComps, valueSheet,
     monthlyPrincipalAndInterest, netOperatingIncome, capRate, cashOnCash, debtCoverageRatio,
-    yearlyFromPaymentDeal, savedRepairTotal, returnContext, dealReturns,
+    yearlyFromPaymentDeal, syncSavedLoan, savedRepairTotal, returnContext, dealReturns,
     flipProfit, maxOfferByRule, LOAN_PRESETS, CONFORMING_BASELINE_2026, dealPayment,
   };
 });

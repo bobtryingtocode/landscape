@@ -4,7 +4,7 @@ Plain-language notes for the owner. Newest cycle at the top.
 
 ## Payment on a deal — 15 December 2026
 
-Open any parcel and tap Payment. You see a monthly principal-and-interest estimate once you type an interest rate, and the cash you would need at closing once every closing line is filled in, including zeros. The rate is never filled in for you. Taxes and insurance stay out of the monthly number until you enter them. The assessor total is shown and is not used as the price unless you tap that button. Loan presets only set a down payment and a term, and each one names its public source. The draft legal sentences are still not shown.
+Open any parcel and tap Payment. You see a monthly principal-and-interest estimate once you type an interest rate, and the cash you would need at closing once every closing line is filled in, including zeros. The rate is never filled in for you. Taxes and insurance stay out of the monthly number until you enter them. The assessor total is shown and is not used as the price unless you tap that button. Loan presets only set a down payment and a term, and each one names its public source. The draft legal sentences are still not shown. A negative amount is not used in the payment. Points you already typed are not listed as missing when the loan is not known yet. A return copied from a payment is cleared when that payment is no longer complete. The price hint updates as you edit the price.
 
 ## Returns on a parcel — 15 December 2026
 

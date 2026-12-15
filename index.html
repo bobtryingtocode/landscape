@@ -668,7 +668,7 @@ function renderDeal(p,tab){
   const use=$('#dealUseAssessed');if(use)use.onclick=()=>{if(!(p.assessed_total>0)){toast('No assessed total on this parcel');return}deal.price=p.assessed_total;deal.priceSource='You, copied from the assessor total';save();renderDeal(p,'payment')};
   ['deal-price','deal-down','deal-rate','deal-years','deal-tax','deal-ins','deal-mi','deal-hoa','deal-flood','deal-close','deal-prepay','deal-reserve','deal-credit','deal-points','deal-extra'].forEach(id=>{
     const el=$('#'+id);if(!el)return;
-    el.addEventListener('input',()=>{readDealInputs(deal);save();const box=$('#dealOut');if(!box)return;const preset=LandscapeFinance.LOAN_PRESETS.find(x=>x.id===deal.preset);const next=LandscapeFinance.dealPayment(deal);const wrap=document.createElement('div');wrap.innerHTML=LandscapeDeal.paymentForm(deal,next,LandscapeFinance.LOAN_PRESETS);const fresh=wrap.querySelector('#dealOut');if(fresh)box.replaceWith(fresh);const note=$('#dealAssessedNote');const nextNote=wrap.querySelector('#dealAssessedNote');if(note&&nextNote)note.textContent=nextNote.textContent});
+    el.addEventListener('input',()=>{readDealInputs(deal);save();const box=$('#dealOut');if(!box)return;const preset=LandscapeFinance.LOAN_PRESETS.find(x=>x.id===deal.preset);const next=LandscapeFinance.dealPayment(deal);const wrap=document.createElement('div');wrap.innerHTML=LandscapeDeal.paymentForm(deal,next,LandscapeFinance.LOAN_PRESETS);const fresh=wrap.querySelector('#dealOut');if(fresh)box.replaceWith(fresh);const note=$('#dealAssessedNote');const nextNote=wrap.querySelector('#dealAssessedNote');if(note&&nextNote)note.textContent=nextNote.textContent;const hint=$('#deal-price-hint');const nextHint=wrap.querySelector('#deal-price-hint');if(hint&&nextHint)hint.textContent=nextHint.textContent});
   });
 }
 function openValue(id){cur=S.parcels.find(p=>p.id===id)||cur;if(!cur)return;if(!S.values)S.values={};if(!S.values[cur.id])S.values[cur.id]={perSqft:null,comps:[]};go('value')}
@@ -712,7 +712,7 @@ function freshReturns(){return {rentAnnual:null,vacancyPercent:null,operatingExp
 function syncReturns(sheet,ctx){
   const next=Object.assign({},sheet);
   if((!next.priceSource||next.priceSource==='Value range you typed')&&ctx.valueLikely!=null){next.price=ctx.valueLikely;next.priceSource='Value range you typed'}
-  if((!next.loanSource||next.loanSource==='Payment you entered')&&ctx.yearlyLoan!=null){next.yearlyLoanPayment=ctx.yearlyLoan;next.loanSource='Payment you entered'}
+  const syncedLoan=LandscapeFinance.syncSavedLoan(next,ctx.yearlyLoan);next.yearlyLoanPayment=syncedLoan.yearlyLoanPayment;next.loanSource=syncedLoan.loanSource;
   return next;
 }
 function openReturns(id){cur=S.parcels.find(p=>p.id===id)||cur;if(!cur)return;if(!S.returns)S.returns={};if(!S.returns[cur.id])S.returns[cur.id]=freshReturns();go('returns')}
