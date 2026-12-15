@@ -86,16 +86,31 @@ create unique index if not exists credit_ledger_ref_unique on credit_ledger (ref
 create unique index if not exists credit_ledger_ref_billing_unique on credit_ledger (ref) where ref ~ '^(cs_|sub:|end:)';
 -- from_purchased: how much of a spend came out of bought credits, so a refund can put it back.
 alter table credit_ledger add column if not exists from_purchased integer not null default 0;
--- A refund of the same search (or the same lookup) must land once, even if two requests finish together.
+-- A refund of the same search (or the same lookup) must land once. If an earlier race wrote
+-- two refunds, keep the first, take the extras back off the balance, then create the index.
+-- Skipping the index would leave schema_version ahead of the constraint.
 do $$
+declare rec record;
 begin
-  if not exists (
-    select 1 from credit_ledger a
-    join credit_ledger b on a.user_id = b.user_id and a.ref = b.ref and a.id <> b.id
-    where a.reason like 'refund%' and b.reason like 'refund%'
-  ) then
-    execute 'create unique index if not exists credit_ledger_refund_once on credit_ledger (user_id, ref) where reason like ''refund%''';
-  end if;
+  for rec in
+    select user_id, ref,
+           (array_agg(id order by id))[1] as keep_id,
+           coalesce(sum(delta), 0) - (array_agg(delta order by id))[1] as extra_delta,
+           coalesce(sum(from_purchased), 0) - (array_agg(from_purchased order by id))[1] as extra_purchased
+    from credit_ledger
+    where reason like 'refund%' and ref is not null and ref <> ''
+    group by user_id, ref
+    having count(*) > 1
+  loop
+    update profiles
+      set credits = greatest(0, credits - rec.extra_delta),
+          purchased = greatest(0, purchased - rec.extra_purchased),
+          updated_at = now()
+      where user_id = rec.user_id;
+    delete from credit_ledger
+      where user_id = rec.user_id and ref = rec.ref and reason like 'refund%' and id <> rec.keep_id;
+  end loop;
+  execute $idx$create unique index if not exists credit_ledger_refund_once on credit_ledger (user_id, ref) where reason like 'refund%' and ref <> ''$idx$;
 end $$;
 
 -- A nationwide search is a background job: credits are reserved at start and settled when it finishes.

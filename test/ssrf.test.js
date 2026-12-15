@@ -62,6 +62,47 @@ test('listing fetch does not follow a redirect onto a private address', async ()
   assert.equal(calls, 1);
 });
 
+test('the connection uses the address that was already checked', async () => {
+  let pinned;
+  const page = await L.fetchPublicPage('https://listings.example/page', {
+    lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: async (url, opts) => {
+      pinned = opts.lookup;
+      return { status: 200, ok: true, headers: { get: () => null }, arrayBuffer: async () => Buffer.from('<html>ok</html>') };
+    },
+  });
+  assert.match(page.html, /ok/);
+  const resolved = await new Promise((resolve, reject) => pinned('later-answer.example', { all: true }, (err, addrs) => err ? reject(err) : resolve(addrs)));
+  assert.equal(resolved[0].address, '93.184.216.34');
+});
+
+test('a listings body that never ends is cut off', async () => {
+  await assert.rejects(() => L.fetchPublicPage('https://listings.example/slow', {
+    lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    timeoutMs: 40,
+    fetchImpl: async () => ({
+      status: 200,
+      ok: true,
+      headers: { get: () => null },
+      body: { getReader: () => ({ read: () => new Promise(() => {}), cancel: async () => {} }) },
+    }),
+  }), /too long/i);
+});
+
+test('the real request connects to the pinned address', async () => {
+  const http = require('node:http');
+  const server = http.createServer((req, res) => res.end('pinned-ok'));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    const page = await L.pinnedGet(new URL(`http://listings.example:${port}/page`), { address: '127.0.0.1', family: 4 }, { timeoutMs: 2000 });
+    assert.equal(page.status, 200);
+    assert.equal(Buffer.from(await page.arrayBuffer()).toString(), 'pinned-ok');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('the listings action refuses a metadata address instead of fetching it', async () => {
   const r = await call({ action: 'listings', url: 'http://169.254.169.254/latest/meta-data/' });
   assert.equal(r.status, 400);

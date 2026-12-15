@@ -3,6 +3,7 @@
 // Paid path (login):     nationwide parcel + owner records from county assessor feeds via Apify, metered in credits (1 credit = 1 parcel record).
 // Accounts, credits and search jobs live in Postgres (Supabase or Neon); sign-in is a 6-digit emailed code.
 // Owner data is public record, used for purchase inquiries only.
+const crypto = require('crypto');
 const L = require('./_lib');
 
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' };
@@ -439,7 +440,7 @@ module.exports = async (req, res) => {
         const input = exportInput(b, count, false);
         const worst = count * L.COST.export_row + L.COST.run_overhead;
         await L.guard(u, 'search', worst);
-        const ref = `job/${u.id.slice(0, 8)}/${Date.now()}`;
+        const ref = `job/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         await spend(u, count, ref);
         let run;
         try { run = await L.apifyStart(EXPORT_ACTOR, input, { timeout: 600, maxTotalChargeUsd: Math.round((count * EXPORT_COST + 0.1) * 100) / 100 }); }
@@ -491,7 +492,7 @@ module.exports = async (req, res) => {
         const u = await requireUser(req);
         const addr = String(b.address || '').trim(); if (!addr) return res.status(400).json({ error: 'address is required' });
         await L.guard(u, 'lookup', L.COST.lookup_row + L.COST.run_overhead);
-        const ref = `lookup/${u.id.slice(0, 8)}/${Date.now()}`;
+        const ref = `lookup/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         await spend(u, 1, ref);
         const usageId = await L.recordUsage(u, 'lookup', L.COST.lookup_row + L.COST.run_overhead, 1).catch(() => null);
         let items;

@@ -35,6 +35,12 @@ test('a blank state is not treated as New Hampshire', () => {
   assert.doesNotMatch(html, /\|\|'NH'/);
 });
 
+test('a New Hampshire map pull keeps the state on each parcel', () => {
+  assert.match(html, /town:t,state:st,/);
+  assert.match(html, /if\(!S\.search\.state\)S\.search\.state=st/);
+  assert.match(html, /#l-state/);
+});
+
 test('the service worker cache name changes when the app shell changes', () => {
   assert.match(sw, /landscape-v2/);
 });

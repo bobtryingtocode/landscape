@@ -6,6 +6,8 @@ Plain-language notes for the owner. Newest cycle at the top.
 
 **What exists.** A research app for parcels you add yourself or pull in New Hampshire, with deal and sell-likelihood scores, offer ideas, and a letter draft. Sign-in, credits, and Stripe are built. Nationwide records, sign-in email, and Claude are off in production until you set the keys. Stripe is in test mode, not live. The full map of screens and gaps is in `docs/STATE.md`.
 
+**Follow-up on review.** The refund lock is created even if an earlier double refund is already in the ledger (the extra is taken back off the balance). A listings fetch connects to the address it already checked, and a slow page is cut off while the body is still downloading. Two lookups in the same instant get separate refunds. A search that is still finishing counts as in progress. A New Hampshire map pull stores the state on each parcel so owner refresh can run.
+
 **What shipped.** Three safety fixes, no price changes and no new data source.
 
 - Pasting a listings link can no longer be aimed at a private or cloud-internal address. Redirects are checked too.

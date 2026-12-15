@@ -2,6 +2,8 @@
 const crypto = require('crypto');
 const dns = require('dns');
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
 const net = require('net');
 const path = require('path');
 const { neon } = require('@neondatabase/serverless');
@@ -37,7 +39,7 @@ function pricing() {
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -87,6 +89,7 @@ function sql() {
   return _sql;
 }
 // The schema file is idempotent; apply it once per warm instance so a fresh database just works.
+function resetSchemaForTests() { _schemaReady = null; }
 async function ensureSchema() {
   if (_schemaReady) return _schemaReady;
   _schemaReady = (async () => {
@@ -379,7 +382,7 @@ const startOfDay = () => { const d = new Date(); return new Date(Date.UTC(d.getU
 async function usageSummary() {
   const [m, d, ai] = await Promise.all([recordsSpend(startOfMonth()), recordsSpend(startOfDay()), spend('ai', startOfMonth())]);
   const b = budgets();
-  const running = await q`select count(*)::int as n from searches where status = 'running' and created_at > now() - interval '1 hour'`;
+  const running = await q`select count(*)::int as n from searches where status in ('running', 'settling') and created_at > now() - interval '1 hour'`;
   const byKind = await q`select kind, count(*)::int as n, coalesce(sum(cost_usd),0)::float as usd, coalesce(sum(records),0)::int as records from usage_events where created_at >= ${startOfMonth()}::timestamptz group by kind order by usd desc`;
   const topUsers = await q`select p.email, count(*)::int as n, coalesce(sum(u.cost_usd),0)::float as usd from usage_events u join profiles p on p.user_id = u.user_id where u.created_at >= ${startOfMonth()}::timestamptz and u.kind <> 'ai' group by p.email order by usd desc limit 10`;
   return { env: vercelEnv(), enabled: nationwideEnabled(), budget: b, month: { usd: m.usd, calls: m.n }, today: { usd: d.usd, calls: d.n }, ai_month: { usd: ai.usd, calls: ai.n }, running: running[0].n, by_kind: byKind, top_users: topUsers, limits: LIMITS, cost: COST };
@@ -394,7 +397,7 @@ async function guard(user, kind, estimate) {
   if (b.daily > 0 && d.usd + estimate > b.daily) { await alertBudget('daily', d.usd, b.daily).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Daily data budget reached ($${d.usd.toFixed(2)} of $${b.daily}).` : 'The records service has reached its daily limit. Please try again tomorrow.'), { status: 503 }); }
   const lim = limitsOf(user);
   if (kind === 'search') {
-    const running = await q`select count(*)::int as n from searches where user_id = ${user.id} and status = 'running' and created_at > now() - interval '30 minutes'`;
+    const running = await q`select count(*)::int as n from searches where user_id = ${user.id} and status in ('running', 'settling') and created_at > now() - interval '30 minutes'`;
     if (running[0].n >= 1) throw Object.assign(new Error('You already have a search running — wait for it to finish.'), { status: 429 });
     const today = await q`select count(*)::int as n from usage_events where user_id = ${user.id} and kind = 'search' and created_at >= ${startOfDay()}::timestamptz`;
     if (today[0].n >= lim.searches_per_day) throw Object.assign(new Error(`Daily limit reached: ${lim.searches_per_day} searches a day on your plan. It resets at midnight UTC.`), { status: 429 });
@@ -701,6 +704,7 @@ async function assertPublicHttpUrl(raw, lookup) {
   if (blockedHostname(host)) throw Object.assign(new Error('That address is not a public listings page.'), { status: 400 });
   if (net.isIP(host)) {
     if (isBlockedIp(host)) throw Object.assign(new Error('That address is not a public listings page.'), { status: 400 });
+    u.pin = { address: host, family: net.isIP(host) === 6 ? 6 : 4 };
     return u;
   }
   let rawAddrs;
@@ -712,42 +716,153 @@ async function assertPublicHttpUrl(raw, lookup) {
     const ip = typeof a === 'string' ? a : a && a.address;
     if (!ip || isBlockedIp(ip)) throw Object.assign(new Error('That address is not a public listings page.'), { status: 400 });
   }
+  u.pin = firstPublicAddress(list);
   return u;
 }
 const LISTING_PAGE_MAX = 2000000;
+function pinnedLookup(address, family) {
+  const fam = Number(family) === 6 ? 6 : 4;
+  return function lookup(hostname, options, callback) {
+    if (typeof options === 'function') { callback = options; options = {}; }
+    if (options && options.all) callback(null, [{ address, family: fam }]);
+    else callback(null, address, fam);
+  };
+}
+function firstPublicAddress(list) {
+  const a = Array.isArray(list) ? list[0] : list;
+  const address = typeof a === 'string' ? a : a && a.address;
+  const family = typeof a === 'string' ? net.isIP(address) : (a && a.family) || net.isIP(address);
+  return { address, family: Number(family) === 6 ? 6 : 4 };
+}
+// Connect to the address we already checked. A later DNS answer cannot move the request onto a private network.
+function pinnedGet(target, pin, { headers, timeoutMs = 12000, signal } = {}) {
+  const u = typeof target === 'string' ? new URL(target) : target;
+  const lib = u.protocol === 'https:' ? https : http;
+  const tooLong = () => Object.assign(new Error('That listings page took too long to answer.'), { status: 504, name: 'AbortError' });
+  return new Promise((resolve, reject) => {
+    const req = lib.request({
+      protocol: u.protocol,
+      hostname: u.hostname,
+      servername: u.hostname,
+      port: u.port || (u.protocol === 'https:' ? 443 : 80),
+      path: `${u.pathname}${u.search}`,
+      method: 'GET',
+      headers: Object.assign({ Host: u.host }, headers || {}),
+      lookup: pinnedLookup(pin.address, pin.family),
+      timeout: timeoutMs,
+    }, res => {
+      const chunks = [];
+      let received = 0;
+      let failed = false;
+      res.on('data', chunk => {
+        if (failed) return;
+        received += chunk.length;
+        if (received > LISTING_PAGE_MAX) {
+          failed = true;
+          req.destroy();
+          reject(Object.assign(new Error('That page is too large to read.'), { status: 400 }));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        if (failed) return;
+        const buf = Buffer.concat(chunks);
+        resolve({
+          status: res.statusCode,
+          headers: { get: name => { const v = res.headers[String(name).toLowerCase()]; return Array.isArray(v) ? v[0] : (v || null); } },
+          arrayBuffer: async () => buf,
+        });
+      });
+      res.on('error', reject);
+    });
+    const fail = err => {
+      if (signal && signal.aborted) reject(tooLong());
+      else if (err && (err.name === 'AbortError' || err.code === 'ECONNRESET') && signal && signal.aborted) reject(tooLong());
+      else reject(err);
+    };
+    req.on('error', fail);
+    req.on('timeout', () => { req.destroy(); reject(tooLong()); });
+    if (signal) {
+      if (signal.aborted) { req.destroy(); reject(tooLong()); return; }
+      signal.addEventListener('abort', () => { req.destroy(); reject(tooLong()); }, { once: true });
+    }
+    req.end();
+  });
+}
 async function fetchPublicPage(raw, deps = {}) {
   const lookup = deps.lookup || ((host, opts) => dns.promises.lookup(host, Object.assign({ all: true }, opts)));
-  const doFetch = deps.fetchImpl || fetch;
+  const timeoutMs = deps.timeoutMs || 12000;
+  const pageHeaders = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9' };
   let current = raw;
   for (let hop = 0; hop < 4; hop++) {
     const u = await assertPublicHttpUrl(current, lookup);
+    const pin = u.pin;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     let r;
     try {
-      r = await doFetch(u.toString(), {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9' },
-        redirect: 'manual',
-        signal: ctrl.signal,
-      });
+      if (deps.fetchImpl) {
+        r = await deps.fetchImpl(u.toString(), { headers: pageHeaders, redirect: 'manual', signal: ctrl.signal, lookup: pinnedLookup(pin.address, pin.family) });
+      } else {
+        r = await pinnedGet(u, pin, { headers: pageHeaders, timeoutMs, signal: ctrl.signal });
+      }
+      if (r.status >= 300 && r.status < 400) {
+        const loc = r.headers && typeof r.headers.get === 'function' ? r.headers.get('location') : '';
+        if (r.body && typeof r.body.cancel === 'function') await r.body.cancel().catch(() => {});
+        if (!loc) throw Object.assign(new Error('That page redirected without a destination.'), { status: 502 });
+        current = new URL(loc, u).toString();
+        continue;
+      }
+      if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`That site answered ${r.status}. Some listing sites block automated reads — try a different page or source.`), { status: 502 });
+      const lenHdr = r.headers && typeof r.headers.get === 'function' ? r.headers.get('content-length') : '';
+      if (Number(lenHdr) > LISTING_PAGE_MAX) throw Object.assign(new Error('That page is too large to read.'), { status: 400 });
+      const buf = await readListingBody(r, ctrl.signal);
+      return { html: new TextDecoder('utf-8').decode(buf), finalUrl: u.toString() };
     } catch (e) {
-      if (e && e.name === 'AbortError') throw Object.assign(new Error('That listings page took too long to answer.'), { status: 504 });
+      if (e && (e.name === 'AbortError' || e.status === 504)) throw Object.assign(new Error('That listings page took too long to answer.'), { status: 504, name: 'AbortError' });
+      if (e && e.status) throw e;
       throw Object.assign(new Error('Could not read that listings page.'), { status: 502 });
     } finally { clearTimeout(timer); }
-    if (r.status >= 300 && r.status < 400) {
-      const loc = r.headers && typeof r.headers.get === 'function' ? r.headers.get('location') : '';
-      if (!loc) throw Object.assign(new Error('That page redirected without a destination.'), { status: 502 });
-      current = new URL(loc, u).toString();
-      continue;
-    }
-    if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`That site answered ${r.status}. Some listing sites block automated reads — try a different page or source.`), { status: 502 });
-    const lenHdr = r.headers && typeof r.headers.get === 'function' ? r.headers.get('content-length') : '';
-    if (Number(lenHdr) > LISTING_PAGE_MAX) throw Object.assign(new Error('That page is too large to read.'), { status: 400 });
-    const buf = await r.arrayBuffer();
-    if (buf.byteLength > LISTING_PAGE_MAX) throw Object.assign(new Error('That page is too large to read.'), { status: 400 });
-    return { html: new TextDecoder('utf-8').decode(buf), finalUrl: u.toString() };
   }
   throw Object.assign(new Error('That page redirected too many times.'), { status: 400 });
 }
+async function readListingBody(r, signal) {
+  const tooLong = () => Object.assign(new Error('That listings page took too long to answer.'), { status: 504, name: 'AbortError' });
+  if (r.body && typeof r.body.getReader === 'function') {
+    const reader = r.body.getReader();
+    const chunks = [];
+    let received = 0;
+    const aborted = () => { try { reader.cancel(); } catch (_) {} };
+    if (signal) {
+      if (signal.aborted) throw tooLong();
+      signal.addEventListener('abort', aborted, { once: true });
+    }
+    try {
+      while (true) {
+        const pending = reader.read();
+        const step = signal
+          ? await Promise.race([pending, new Promise((_, reject) => signal.addEventListener('abort', () => reject(tooLong()), { once: true }))])
+          : await pending;
+        if (step.done) break;
+        received += step.value.byteLength;
+        if (received > LISTING_PAGE_MAX) {
+          try { await reader.cancel(); } catch (_) {}
+          throw Object.assign(new Error('That page is too large to read.'), { status: 400 });
+        }
+        chunks.push(step.value);
+      }
+    } finally {
+      if (signal) signal.removeEventListener('abort', aborted);
+    }
+    const buf = new Uint8Array(received);
+    let off = 0;
+    for (const chunk of chunks) { buf.set(chunk, off); off += chunk.byteLength; }
+    return buf;
+  }
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength > LISTING_PAGE_MAX) throw Object.assign(new Error('That page is too large to read.'), { status: 400 });
+  return buf;
+}
 
-module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl };
+module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup };
