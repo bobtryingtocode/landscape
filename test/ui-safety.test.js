@@ -55,8 +55,9 @@ test('a New Hampshire map pull keeps the state on each parcel', () => {
 });
 
 test('the service worker cache name changes when the app shell changes', () => {
-  assert.match(sw, /landscape-v3/);
+  assert.match(sw, /landscape-v4/);
   assert.match(sw, /scoring\.js/);
+  assert.match(sw, /finance\.js/);
 });
 
 test('nationwide search shows the cost before it runs and scores come from the shared module', () => {
