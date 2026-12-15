@@ -129,8 +129,11 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
 .letter{white-space:pre-wrap;font-family:Fraunces,Georgia,serif;font-size:1rem;line-height:1.6;background:#FCFCFA;border:1px solid var(--line);padding:1.2rem;border-radius:var(--rs)}
 .ai-brief{white-space:pre-wrap;font-size:.95rem;line-height:1.55;background:#F7FAF7;border:1px solid var(--line);padding:1rem 1.1rem;border-radius:var(--rs);margin-top:.7rem}
 .ai-brief h3{margin:.85rem 0 .25rem;font-size:1rem}.ai-brief h3:first-child{margin-top:0}
-.toast{position:fixed;left:50%;bottom:5.2rem;transform:translateX(-50%);background:var(--ink);color:#fff;padding:.6rem 1rem;border-radius:999px;font-size:.9rem;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50}
+.toast{position:fixed;left:50%;bottom:5.2rem;transform:translateX(-50%);background:var(--ink);color:#fff;padding:.6rem 1rem;border-radius:999px;font-size:.9rem;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50;max-width:min(92vw,28rem);text-align:center}
 .toast.on{opacity:1}
+.auth-gate{margin-top:.75rem;padding:.85rem 1rem;border:1px dashed var(--line);border-radius:var(--rs);background:var(--fill);display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;justify-content:space-between}
+.auth-gate p{margin:0;flex:1 1 14rem}
+#nationCard.is-locked input,#nationCard.is-locked select,#nationCard.is-locked button:not(.auth-gate-btn){pointer-events:none;opacity:.55}
 .weights input[type=range]{width:100%;min-height:auto;padding:0;border:0}
 .empty{padding:2rem;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--r)}
 .steps{display:grid;gap:.9rem}@media(min-width:700px){.steps{grid-template-columns:repeat(3,1fr)}}
@@ -545,7 +548,7 @@ function renderDetail(p){const {d,sl}=score(p);const of=offers(p);const star=S.s
  const letterText=()=>{const el=$('#letterTxt');return el?el.textContent:letter(p)};
  const cl=$('#copyLetter');if(cl)cl.onclick=()=>{navigator.clipboard.writeText(letterText()).then(()=>toast('Letter copied'))};
  const briefBtn=$('#aiBriefBtn');if(briefBtn)briefBtn.onclick=async()=>{
-  if(!SESSION){toast('Sign in first to use Claude');go('data');$('#acct-email')&&$('#acct-email').focus();return}
+  if(!requireSession('Sign in first to use Claude'))return;
   briefBtn.disabled=true;toast('Claude is writing the brief…');
   try{const sig=briefSig(p);const j=await api(Object.assign({action:'ai_brief'},aiPayload(p)));AI_VIEW[p.id]=Object.assign(AI_VIEW[p.id]||{},{brief:j.text,briefSig:sig});const out=$('#aiBriefOut');out.style.display='block';out.innerHTML=renderAiMd(j.text);toast('Brief ready')}
   catch(e){toast(e.message||'Claude brief failed')}finally{briefBtn.disabled=false}
@@ -553,7 +556,7 @@ function renderDetail(p){const {d,sl}=score(p);const of=offers(p);const star=S.s
  const propBtn=$('#aiProposalBtn'),copyProp=$('#copyProposal');
  if(cachedBrief&&copyProp){copyProp.style.display='';copyProp.onclick=()=>navigator.clipboard.writeText(cachedBrief).then(()=>toast('Proposal copied'))}
  if(propBtn)propBtn.onclick=async()=>{
-  if(!SESSION){toast('Sign in first to use Claude');go('data');$('#acct-email')&&$('#acct-email').focus();return}
+  if(!requireSession('Sign in first to use Claude'))return;
   if(ME&&ME.limits&&!ME.limits.proposal){toast('The proposal pack is part of the Broker and Investor editions');showPricing();return}
   propBtn.disabled=true;toast('Claude is writing the proposal pack…');
   try{
@@ -565,7 +568,7 @@ function renderDetail(p){const {d,sl}=score(p);const of=offers(p);const star=S.s
   }catch(e){toast(e.message||'Claude proposal failed');if(/edition/i.test(e.message||''))showPricing()}finally{propBtn.disabled=false}
  };
  const aiLetterBtn=$('#aiLetterBtn');if(aiLetterBtn)aiLetterBtn.onclick=async()=>{
-  if(!SESSION){toast('Sign in first to use Claude');go('data');$('#acct-email')&&$('#acct-email').focus();return}
+  if(!requireSession('Sign in first to use Claude'))return;
   aiLetterBtn.disabled=true;toast('Claude is polishing the letter…');
   try{
    const sig=letterSig(p);
@@ -710,22 +713,59 @@ function parseListingsHtml(html,pageUrl){const out=[],seen=new Set();const add=l
 // ---- Accounts, credits, nationwide search (hosted app) ----
 let SESSION=null;try{SESSION=JSON.parse(localStorage.getItem('ls_session')||'null')}catch(_){SESSION=null}
 let AUTH_CFG=null,SB=null;
-function setSession(sess){SESSION=sess;try{if(sess)localStorage.setItem('ls_session',JSON.stringify(sess));else localStorage.removeItem('ls_session')}catch(_){}syncSignInChrome()}
-function syncSignInChrome(){const b=$('#navSignIn');if(!b)return;b.textContent=SESSION?'Account':'Sign in';b.onclick=()=>{if(SESSION)go('data');else{go('home');const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'nearest'})}}}
+function setSession(sess){SESSION=sess;try{if(sess)localStorage.setItem('ls_session',JSON.stringify(sess));else localStorage.removeItem('ls_session')}catch(_){}syncSignInChrome();syncPaidGates()}
+function syncSignInChrome(){const b=$('#navSignIn');if(!b)return;b.textContent=SESSION?'Account':'Sign in';b.onclick=()=>{if(SESSION)go('data');else promptSignIn()}}
 function hostedOk(){return !/claude\.ai$/.test(location.hostname)&&(location.protocol!=='file:'||NATIVE)&&!!apiUrl()}
+function hostedOrigin(){const cfg=(window.LS_CONFIG&&window.LS_CONFIG.apiBase)||'';if(cfg&&!/^__/.test(cfg))return cfg.replace(/\/$/,'');if(/^https?:/.test(location.protocol))return location.origin;return ''}
+function promptSignIn(msg){if(msg)toast(msg);go('home');setTimeout(()=>{const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});const le=$('#land-email');if(le)le.focus({preventScroll:true})},80)}
+function requireSession(msg){if(SESSION)return true;promptSignIn(msg||'Sign in to continue');return false}
+function syncPaidGates(){
+  const nation=$('#nationCard');if(!nation)return;
+  let gate=$('#nationGate');
+  if(!SESSION){
+    nation.classList.add('is-locked');
+    if(!gate){
+      gate=document.createElement('div');gate.id='nationGate';gate.className='auth-gate';
+      gate.innerHTML='<p class="small">Nationwide owner records use credits. Sign in to preview counts or buy a search.</p><button type="button" class="btn sm auth-gate-btn" id="nationGateSignIn">Sign in</button>';
+      nation.appendChild(gate);
+      $('#nationGateSignIn').onclick=()=>promptSignIn('Sign in to search nationwide');
+    }
+  }else{
+    nation.classList.remove('is-locked');
+    if(gate)gate.remove();
+  }
+}
+function authErrorMessage(err,kind){
+  const raw=String((err&&(err.message||err.error_description||err.msg||err.error))||(typeof err==='string'?err:'')||'');
+  const low=raw.toLowerCase();
+  if(kind==='provider_off'||/provider is not enabled|unsupported provider/.test(low))
+    return 'That sign-in provider is off. In Supabase open Authentication → Providers, enable it with the client id/secret from Google / GitHub / Apple, then try again.';
+  if(kind==='code_expired'||/expired|otp_expired|flow state.*expired|email link is invalid or has expired/.test(low))
+    return 'That code or sign-in link expired. Request a new email code, or tap the provider button again.';
+  if(/too many (codes|tries|requests)/.test(low))return raw;
+  if(/access_denied|user.?denied|cancelled|canceled|consent/.test(low))
+    return 'Sign-in was cancelled. Nothing changed on your account.';
+  if(/code.?verifier|pkce|both auth code and code verifier|unable to exchange/.test(low))
+    return 'Sign-in could not finish on this device (security check failed). Close the browser window and try again from Landscape.';
+  if(/no email|email we can use|not verified|email_not_confirmed|confirmed_at/.test(low))
+    return 'That account has no verified email we can use. Allow email access for the provider, or sign in with an email code instead.';
+  if(/supabase auth is not configured|anon_key|supabase_url/.test(low))
+    return 'OAuth is not configured on the server yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in Vercel, enable providers in Supabase Auth, and redeploy.';
+  if(/resend|sign-in emails are not/.test(low))
+    return 'Email codes are off until RESEND_API_KEY is set in Vercel (and a verified MAIL_FROM domain for real customers).';
+  if(/network|failed to fetch|load failed|offline/.test(low))
+    return 'Network error during sign-in. Check your connection and try again.';
+  if(raw&&raw.length<200&&!/^[0-9]+$/.test(raw))return raw;
+  return 'Sign-in failed. Try an email code, or check Supabase Authentication settings.';
+}
 const OAUTH_LABEL={google:'Continue with Google',github:'Continue with GitHub',apple:'Continue with Apple'};
 function oauthButtonHtml(provider,extraClass){const label=OAUTH_LABEL[provider]||('Continue with '+provider);return '<button class="btn oauth '+(extraClass||'')+'" type="button" data-oauth="'+esc(provider)+'">'+esc(label)+'</button>'}
 function paintOauthButtons(){
   const providers=(AUTH_CFG&&AUTH_CFG.enabled&&AUTH_CFG.providers)||[];
   const land=$('#oauthButtons'),acct=$('#acctOauth');
-  // Capacitor WebView cannot complete hosted OAuth redirects yet — keep email codes there.
-  if(NATIVE){
-    if(land)land.innerHTML='<p class="small muted">In the iPhone app, sign in with an email code. OAuth works in Safari / the hosted site.</p>';
-    if(acct)acct.innerHTML='';
-    return;
-  }
   const why=(AUTH_CFG&&AUTH_CFG.why)||'OAuth is off until providers are enabled in Supabase Auth (Authentication → Providers) and SUPABASE_URL + SUPABASE_ANON_KEY are set in Vercel.';
-  const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'<p class="small muted">'+esc(why)+'</p>';
+  const empty='<p class="small muted">'+esc(why)+(NATIVE?' Email codes still work in the iPhone app.':'')+'</p>';
+  const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):empty;
   if(land)land.innerHTML=html;
   if(acct)acct.innerHTML=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'';
   document.querySelectorAll('[data-oauth]').forEach(btn=>{btn.onclick=()=>startOauth(btn.dataset.oauth)});
@@ -736,8 +776,26 @@ function getSupabase(){
   const lib=supabaseLib();
   if(!lib||!AUTH_CFG||!AUTH_CFG.enabled)return null;
   // Own the PKCE exchange ourselves — detectSessionInUrl would consume the code first.
-  SB=lib.createClient(AUTH_CFG.url,AUTH_CFG.anonKey,{auth:{detectSessionInUrl:false,persistSession:true,flowType:'pkce'}});
+  // localStorage keeps the PKCE verifier across Capacitor Browser (SFSafariViewController) round-trips.
+  SB=lib.createClient(AUTH_CFG.url,AUTH_CFG.anonKey,{auth:{detectSessionInUrl:false,persistSession:true,flowType:'pkce',storage:window.localStorage}});
   return SB;
+}
+function oauthRedirectTo(){
+  if(NATIVE){
+    const o=hostedOrigin();
+    if(!o)throw new Error('Rebuild the iPhone app with LANDSCAPE_API set to your hosted site so OAuth can return to Landscape.');
+    return o+'/api/auth-native-callback';
+  }
+  return location.origin+location.pathname.replace(/\/?$/,'/')+'?auth=callback';
+}
+function parseAuthCallback(url){
+  let u;try{u=new URL(url,location.href)}catch(_){return {error:'Invalid sign-in return link'}}
+  const q=u.searchParams;
+  const hash=u.hash?new URLSearchParams(u.hash.replace(/^#/,'')):new URLSearchParams();
+  const err=q.get('error')||hash.get('error');
+  const desc=q.get('error_description')||hash.get('error_description')||q.get('error_code')||hash.get('error_code');
+  if(err)return {error:desc||err,error_code:err};
+  return {code:q.get('code')||hash.get('code'),access_token:hash.get('access_token')||q.get('access_token'),refresh_token:hash.get('refresh_token')||q.get('refresh_token')};
 }
 async function finishOauthSession(accessToken){
   const j=await api({action:'login_oauth',access_token:accessToken});
@@ -747,57 +805,84 @@ async function finishOauthSession(accessToken){
   resumeJob();
   go('search');
 }
-async function startOauth(provider){
-  if(NATIVE){toast('Use email sign-in in the iPhone app for now');return}
-  if(!hostedOk()){toast('OAuth needs the hosted app');return}
-  if(!AUTH_CFG||!AUTH_CFG.enabled){toast((AUTH_CFG&&AUTH_CFG.why)||'Enable the provider in Supabase Auth (Authentication → Providers) and ensure SUPABASE_URL + SUPABASE_ANON_KEY are set');return}
+async function completeOauthFromUrl(url){
+  const parsed=parseAuthCallback(url);
+  if(parsed.error)throw Object.assign(new Error(parsed.error),{error_code:parsed.error_code});
+  if(!AUTH_CFG||!AUTH_CFG.enabled)throw new Error((AUTH_CFG&&AUTH_CFG.why)||'OAuth callback received, but Supabase Auth is not configured on the server.');
   const client=getSupabase();
-  if(!client){toast('Supabase client failed to load — refresh and try again');return}
-  const redirectTo=location.origin+location.pathname.replace(/\/?$/,'/')+'?auth=callback';
-  const {error}=await client.auth.signInWithOAuth({provider,options:{redirectTo,skipBrowserRedirect:false}});
-  if(error)toast(error.message||'OAuth could not start');
+  if(!client)throw new Error('Supabase client failed to load — refresh and try again.');
+  if(parsed.code){
+    const {data,error}=await client.auth.exchangeCodeForSession(parsed.code);
+    if(error)throw error;
+    if(!(data&&data.session&&data.session.access_token))throw new Error('No OAuth session after code exchange');
+    await finishOauthSession(data.session.access_token);
+    return;
+  }
+  if(parsed.access_token){
+    if(parsed.refresh_token){
+      const {data,error}=await client.auth.setSession({access_token:parsed.access_token,refresh_token:parsed.refresh_token});
+      if(error)throw error;
+      const tok=(data&&data.session&&data.session.access_token)||parsed.access_token;
+      await finishOauthSession(tok);
+    }else await finishOauthSession(parsed.access_token);
+    return;
+  }
+  throw new Error('OAuth callback missing authorization code');
+}
+async function startOauth(provider){
+  try{
+    if(!hostedOk()){toast('OAuth needs the hosted app');return}
+    if(!AUTH_CFG||!AUTH_CFG.configured){toast(authErrorMessage(AUTH_CFG&&AUTH_CFG.why,'provider_off'));return}
+    if(!AUTH_CFG.enabled||!(AUTH_CFG.providers||[]).length){toast(authErrorMessage(AUTH_CFG.why,'provider_off'));return}
+    if(!(AUTH_CFG.providers||[]).includes(provider)){toast((OAUTH_LABEL[provider]||provider)+' is not enabled. Turn it on in Supabase → Authentication → Providers.');return}
+    const client=getSupabase();
+    if(!client){toast('Supabase client failed to load — refresh and try again');return}
+    const redirectTo=oauthRedirectTo();
+    const {data,error}=await client.auth.signInWithOAuth({provider,options:{redirectTo,skipBrowserRedirect:!!NATIVE}});
+    if(error){toast(authErrorMessage(error));return}
+    if(NATIVE){
+      if(!(data&&data.url)){toast('OAuth could not start — no authorize URL from Supabase');return}
+      const B=CAP('Browser');
+      if(!B){toast('In-app browser missing. Rebuild the iPhone app with @capacitor/browser installed.');return}
+      await B.open({url:data.url,presentationStyle:'popover'});
+      toast('Finish signing in in the browser window…');
+    }
+  }catch(e){toast(authErrorMessage(e))}
 }
 async function handleOauthReturn(){
   const q=new URLSearchParams(location.search);
   const code=q.get('code');
-  const isCb=q.get('auth')==='callback'||!!code||/#access_token=/.test(location.hash);
+  const err=q.get('error');
+  const isCb=q.get('auth')==='callback'||!!code||!!err||/#access_token=/.test(location.hash)||/#error=/.test(location.hash);
   if(!isCb)return false;
-  if(NATIVE){toast('OAuth callbacks are not wired in the iPhone app yet — use email sign-in');history.replaceState(null,'',location.pathname);return true}
-  if(!AUTH_CFG||!AUTH_CFG.enabled){toast('OAuth callback received, but Supabase Auth is not configured on the server');return true}
-  const client=getSupabase();
-  if(!client){toast('Supabase client failed to load');return true}
-  try{
-    if(code){
-      const {data,error}=await client.auth.exchangeCodeForSession(code);
-      if(error)throw error;
-      if(!(data&&data.session&&data.session.access_token))throw new Error('No OAuth session after code exchange');
-      await finishOauthSession(data.session.access_token);
-    }else if(/#access_token=/.test(location.hash)){
-      const hash=new URLSearchParams(location.hash.replace(/^#/,''));
-      const access=hash.get('access_token');
-      if(!access)throw new Error('No access token in OAuth redirect');
-      await finishOauthSession(access);
-    }else{
-      throw new Error('OAuth callback missing authorization code');
-    }
-  }catch(e){toast(e.message||'OAuth sign-in failed')}
-  history.replaceState(null,'',location.pathname);
+  try{await completeOauthFromUrl(location.href)}
+  catch(e){toast(authErrorMessage(e))}
+  history.replaceState(null,'',location.pathname+(location.search.replace(/[?&](auth|code|error|error_description|error_code)=[^&]*/g,'').replace(/^&/,'?').replace(/\?$/,'')));
   return true;
 }
-async function initAuth(){if(!hostedOk()){const out=$('#acctCard')&&$('#acctCard').querySelector('#acctOut');if(out)out.innerHTML='<p class="small muted">Accounts are available on the hosted app.</p>';const land=$('#landHint');if(land)land.textContent='Accounts are available on the hosted app.';return}
- try{AUTH_CFG=await api({action:'auth_config'})}catch(_){AUTH_CFG={enabled:false,providers:[]}}
+async function initAuth(){if(!hostedOk()){const out=$('#acctCard')&&$('#acctCard').querySelector('#acctOut');if(out)out.innerHTML='<p class="small muted">Accounts are available on the hosted app.</p>';const land=$('#landHint');if(land)land.textContent='Accounts are available on the hosted app.';syncPaidGates();return}
+ try{AUTH_CFG=await api({action:'auth_config'})}catch(_){AUTH_CFG={enabled:false,configured:false,providers:[],why:'Could not load auth settings from the server.'}}
  paintOauthButtons();
  await handleOauthReturn();
  renderAcct();loadPricing();setTimeout(resumeJob,500);
  const q0=new URLSearchParams(location.search);if(SESSION&&document.body.classList.contains('landing-on'))go(q0.get('paid')||q0.get('canceled')?'data':'search');
- const q=new URLSearchParams(location.search);if(q.get('paid')){const sid=q.get('session_id'),nat=q.get('native');history.replaceState(null,'',location.pathname);confirmPaid(sid);if(nat){const b=document.createElement('div');b.className='card';b.style.cssText='position:fixed;left:1rem;right:1rem;bottom:5rem;z-index:50;text-align:center';b.innerHTML='<p><b>Payment received.</b></p><a class="btn" href="landscape://paid'+(sid?'?session_id='+encodeURIComponent(sid):'')+'">Back to the Landscape app</a>';document.body.appendChild(b)}}
+ const q=new URLSearchParams(location.search);if(q.get('paid')){const sid=q.get('session_id'),nat=q.get('native');history.replaceState(null,'',location.pathname);if(!SESSION){toast('Payment received — sign in to see your credits');promptSignIn()}else confirmPaid(sid);if(nat){const b=document.createElement('div');b.className='card';b.style.cssText='position:fixed;left:1rem;right:1rem;bottom:5rem;z-index:50;text-align:center';b.innerHTML='<p><b>Payment received.</b></p><a class="btn" href="landscape://paid'+(sid?'?session_id='+encodeURIComponent(sid):'')+'">Back to the Landscape app</a>';document.body.appendChild(b)}}
  else if(q.get('canceled')){history.replaceState(null,'',location.pathname);toast('Checkout cancelled — nothing was charged')}
  if(NATIVE&&CAP('App')){CAP('App').addListener('appUrlOpen',e=>handleAppUrl(e&&e.url));CAP('App').getLaunchUrl&&CAP('App').getLaunchUrl().then(r=>r&&r.url&&handleAppUrl(r.url)).catch(()=>{})}}
 // The payment is confirmed with Stripe directly, so credits show up at once; a slow bank transfer is retried for a while.
-async function confirmPaid(sid,tries){tries=tries||0;if(!SESSION){toast('Payment received — sign in to see your credits');return}
+async function confirmPaid(sid,tries){tries=tries||0;if(!SESSION){toast('Payment received — sign in to see your credits');promptSignIn();return}
  try{const j=sid?await api({action:'checkout_confirm',session_id:sid}):{pending:true};if(j&&j.ok){toast('Payment received — your credits are ready');renderAcct();return}}catch(e){if(tries===0)$('#acctStatus').textContent=e.message}
  if(tries===0)toast('Payment received — credits will show in a moment');if(tries<6)setTimeout(()=>confirmPaid(sid,tries+1),4000);else renderAcct()}
-function handleAppUrl(url){if(url&&/paid/.test(url)){const m=/session_id=([^&#]+)/.exec(url);if(m){confirmPaid(decodeURIComponent(m[1]));return}toast('Payment received — credits will show in a moment');setTimeout(renderAcct,2000);setTimeout(renderAcct,8000)}}
+async function handleAppUrl(url){
+  if(!url)return;
+  const isAuth=/auth\/callback|auth-native-callback|auth=callback/.test(url)||/[?&#]code=/.test(url)||/[?&#]error=/.test(url);
+  if(isAuth){
+    try{const B=CAP('Browser');if(B)await B.close().catch(()=>{})}catch(_){}
+    try{await completeOauthFromUrl(url)}catch(e){toast(authErrorMessage(e))}
+    return;
+  }
+  if(/paid/.test(url)){const m=/session_id=([^&#]+)/.exec(url);if(m){confirmPaid(decodeURIComponent(m[1]));return}toast('Payment received — credits will show in a moment');setTimeout(renderAcct,2000);setTimeout(renderAcct,8000)}
+}
 let PRICING=null,ME=null;
 async function loadPricing(){try{PRICING=await api({action:'plans'});renderPricing()}catch(_){}}
 function showPricing(){go('data');setTimeout(()=>{const el=$('#pricing');if(el)el.scrollIntoView({behavior:'smooth',block:'start'})},60)}
@@ -811,29 +896,29 @@ function renderPricing(){const P=PRICING;if(!P||!P.editions)return;const $d=n=>'
  const lp=$('#landPricing');if(lp){$('#landPacks').innerHTML=packs.replace(/btn ghost buy/g,'btn buy');$('#landTiers').innerHTML=tiers;lp.style.display=''}
  document.querySelectorAll('.buy').forEach(b=>b.onclick=()=>buy(b.dataset.sku))}
 async function openExternal(url){const B=CAP('Browser');if(NATIVE&&B){await B.open({url,presentationStyle:'popover'})}else location.href=url}
-async function renderAcct(){const inn=$('#acctIn'),out=$('#acctOut');syncSignInChrome();if(!SESSION){ME=null;inn.style.display='none';out.style.display='';cpill('Sign in to see credits','');$('#usageCard').style.display='none';renderPricing();return}
+async function renderAcct(){const inn=$('#acctIn'),out=$('#acctOut');syncSignInChrome();syncPaidGates();if(!SESSION){ME=null;inn.style.display='none';out.style.display='';cpill('Sign in to see credits','');$('#usageCard').style.display='none';renderPricing();return}
  inn.style.display='';out.style.display='none';$('#acct-who').textContent=SESSION.email;
  try{const me=await api({action:'me'});ME=me;$('#acct-plan').textContent=me.owner?'Owner':me.plan==='free'?'Free — pay per search':me.plan_label;$('#acct-credits').textContent=me.owner?'Unlimited':me.credits;const pb=$('#acctPortal');pb.style.display=me.has_customer?'':'none';pb.textContent=me.has_subscription?'Manage subscription':'Receipts';
   const day=d=>new Date(d).toLocaleDateString('en-US',{month:'long',day:'numeric'});$('#acct-note').textContent=me.owner?'':me.payment_due?'Your last payment did not go through — open Manage subscription to update your card.':me.cancel_at?'Your edition ends on '+day(me.cancel_at)+'. Credits you bought as one-time searches stay.':me.has_subscription&&me.renews_at?'Renews '+day(me.renews_at)+(me.purchased?' · '+me.purchased+' of your credits are from one-time searches and never expire':''):'';
   cpill((me.owner?'Unlimited':me.credits)+' credits',me.credits>0||me.owner?'ok':'warn');renderPricing();if(me.owner){$('#usageCard').style.display='';loadUsage()}}
- catch(e){if(/sign in/i.test(e.message)){setSession(null);renderAcct();toast('Your session ended — sign in again')}else $('#acctStatus').textContent=e.message}}
+ catch(e){if(/sign in/i.test(e.message)){setSession(null);renderAcct();toast('Your session ended — sign in again');promptSignIn()}else $('#acctStatus').textContent=e.message}}
 function cpill(t,tone){const e=$('#creditPill');e.textContent=t;e.style.background=tone==='ok'?'#d9f2e1':tone==='warn'?'#fff0c2':'var(--line,#eee)'}
 async function sendLinkFrom(emailEl,hintEl,otpEl,codeEl){const email=(emailEl&&emailEl.value||'').trim();if(!email){toast('Enter your email');return}const btn=$('#acctSend');const landBtn=$('#landSend');if(btn)btn.disabled=true;if(landBtn)landBtn.disabled=true;
  try{const j=await api({action:'login_start',email});if(otpEl)otpEl.style.display='';if(codeEl)codeEl.focus();
-  const hint=j.dev_code?'Email sending is not set up yet (add RESEND_API_KEY in Vercel). As the owner, your code was filled in for you.':'Code sent to '+email+'. Check spam if it takes more than a minute.';
+  const hint=j.dev_code?'Email sending is not set up yet (add RESEND_API_KEY in Vercel). As the owner, your code was filled in for you.':'Code sent to '+email+'. It works for 10 minutes — check spam if it takes more than a minute.';
   if(j.dev_code&&codeEl)codeEl.value=j.dev_code;
   if(hintEl)hintEl.textContent=hint;
   if($('#acctHint')&&hintEl!==$('#acctHint'))$('#acctHint').textContent=hint;
   if($('#landHint')&&hintEl!==$('#landHint'))$('#landHint').textContent=hint;
-  toast('Check your email')}
- catch(e){toast(e.message)}finally{if(btn)btn.disabled=false;if(landBtn)landBtn.disabled=false}}
+  toast(j.dev_code?'Owner code ready — enter it below':'Check your email for the 6-digit code')}
+ catch(e){toast(authErrorMessage(e))}finally{if(btn)btn.disabled=false;if(landBtn)landBtn.disabled=false}}
 async function sendLink(){return sendLinkFrom($('#acct-email'),$('#acctHint'),$('#otpBox'),$('#acct-code'))}
 async function sendLinkLanding(){return sendLinkFrom($('#land-email'),$('#landHint'),$('#landOtp'),$('#land-code'))}
-async function verifyCodeFrom(emailEl,codeEl){const email=(emailEl&&emailEl.value||'').trim(),code=(codeEl&&codeEl.value||'').trim();if(!code){toast('Enter the code');return}
- try{const j=await api({action:'login_verify',email,code});setSession({token:j.token,email:j.me.email});toast('Signed in');renderAcct();resumeJob();go('search')}catch(e){toast(e.message)}}
+async function verifyCodeFrom(emailEl,codeEl){const email=(emailEl&&emailEl.value||'').trim(),code=(codeEl&&codeEl.value||'').trim();if(!email){toast('Enter the email you used for the code');return}if(!code){toast('Enter the 6-digit code from the email');return}
+ try{const j=await api({action:'login_verify',email,code});setSession({token:j.token,email:j.me.email});toast('Signed in');renderAcct();resumeJob();go('search')}catch(e){toast(authErrorMessage(e,/expir/i.test(String(e&&e.message||''))?'code_expired':undefined))}}
 async function verifyCode(){return verifyCodeFrom($('#acct-email'),$('#acct-code'))}
 async function verifyCodeLanding(){return verifyCodeFrom($('#land-email')||$('#acct-email'),$('#land-code'))}
-async function buy(sku){const st=$('#acctStatus');if(!SESSION){toast('Sign in first — then pick a search or an edition');if(document.body.classList.contains('landing-on')){const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});const le=$('#land-email');if(le)le.focus({preventScroll:true})}else{go('data');$('#acct-email').focus()}return}
+async function buy(sku){const st=$('#acctStatus');if(!requireSession('Sign in first — then pick a search or an edition'))return;
  if(document.body.classList.contains('landing-on'))go('data');
  const ed=PRICING&&PRICING.editions.find(e=>e.sku===sku),switching=ed&&ME&&ME.has_subscription;if(switching&&ME.plan!==sku){const up=ed.rank>((PRICING.editions.find(e=>e.sku===ME.plan)||{}).rank||0);if(!confirm(up?'Upgrade to the '+ed.label+' at $'+ed.price+' a month? Your card is charged now for the new edition, less a credit for the unused part of your current month, and a new month starts today with '+ed.credits+' credits.':'Switch down to the '+ed.label+' at $'+ed.price+' a month? You keep this month\'s credits and the new price starts at your next renewal.'))return}
  try{st.textContent=switching?'Updating your edition…':'Opening checkout…';const j=await api({action:'checkout',sku,native:NATIVE?1:0});if(j.changed){st.textContent=j.message;toast('Edition updated');renderAcct();return}await openExternal(j.url);st.textContent=NATIVE?'Finish paying in the browser, then come back here.':''}catch(e){st.textContent=e.message;toast(e.message)}}
@@ -844,9 +929,9 @@ function mergeNation(parcels,el){const have=new Map(S.parcels.map(p=>[normA(p.ad
  for(const r of parcels){if(!r.address)continue;const k=normA(r.address)+'|'+normA(r.town);const rec={address:tc(r.address),town:tc(r.town),state:r.state,county:r.county,owner:r.owner,owner_mail:r.owner_mail,absentee:r.absentee,acres:r.acres||0,assessed_total:r.assessed_total||0,assessed_land:r.assessed_land||0,sqft:r.sqft||0,beds:r.beds||0,year_built:r.year_built,year_acquired:r.year_acquired,price_paid:r.price_paid,how_acquired:r.how_acquired,land_use:r.land_use,parcel_number:r.parcel_number,source_url:r.source,is_home:!!r.is_home,enriched:Date.now()};
   if(have.has(k)){Object.assign(have.get(k),rec);m++}else{S.parcels.push(Object.assign({id:uid(),listed:false,ask:0,zoning:'',wetlands:'',utilities:'',road:'',conservation:'no',dom:0,tax:'',notes:'County roll: '+(r.land_use||'')+(r.parcel_number?' · Parcel '+r.parcel_number:'')+(r.notes?' · '+r.notes:''),comp_ppa:0,comp_ppsf:0},rec));n++}}
  return {n,m}}
-async function previewNation(){if(!SESSION){toast('Sign in first (Account & credits below)');$('#acct-email').focus();return}const q=nationParams();if(!q)return;const el=$('#nationStatus');el.textContent='Counting matches (free, about a minute)…';
+async function previewNation(){if(!requireSession('Sign in to preview nationwide counts'))return;const q=nationParams();if(!q)return;const el=$('#nationStatus');el.textContent='Counting matches (free, about a minute)…';
  try{const j=await api(Object.assign({action:'preview'},q));if(j.notice&&!j.count){el.textContent=j.notice;return}el.textContent=(j.count!=null?j.count.toLocaleString()+' parcels match'+(j.basis?' ('+j.basis+')':''):'Count not available for this area')+'. Finding candidates will use '+q.count+' credits and return the first '+q.count+'.'}catch(e){el.textContent=e.message}}
-async function findNation(){if(!SESSION){toast('Sign in first (Account & credits below)');$('#acct-email').focus();return}const q=nationParams();if(!q)return;const el=$('#nationStatus'),btn=$('#findNation');btn.disabled=true;
+async function findNation(){if(!requireSession('Sign in to find nationwide candidates'))return;const q=nationParams();if(!q)return;const el=$('#nationStatus'),btn=$('#findNation');btn.disabled=true;
  try{el.textContent='Starting — '+q.count+' credits reserved…';const st=await api(Object.assign({action:'search_start'},q));localStorage.setItem('ls_job',st.job);await pollNation(st.job,el)}catch(e){el.textContent=e.message;if(/credits/i.test(e.message))showPricing()}finally{btn.disabled=false}}
 async function pollNation(job,el){const t0=Date.now();while(true){const j=await api({action:'search_poll',job});
   if(j.status==='running'){const sec=Math.round((Date.now()-t0)/1000);el.textContent='Reading the county roll… '+sec+'s (usually 1–2 minutes)';await new Promise(r=>setTimeout(r,5000));continue}
