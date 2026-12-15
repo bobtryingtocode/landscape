@@ -10,7 +10,7 @@ const DB = process.env.TEST_DATABASE_URL;
 if (!DB) { test('billing (skipped: set TEST_DATABASE_URL to run)', { skip: true }, () => {}); return; }
 
 for (const k of ['POSTGRES_URL', 'DATABASE_URL', 'POSTGRES_URL_NON_POOLING', 'DATABASE_URL_UNPOOLED']) delete process.env[k];
-Object.assign(process.env, { SUPABASE_DB_URL: DB, STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', OWNER_EMAILS: 'owner@example.com', APP_URL: 'https://app.test', ANTHROPIC_API_KEY: 'sk-ant-fake', SUPABASE_URL: 'https://auth.test', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', FREE_CREDITS: '' });
+Object.assign(process.env, { SUPABASE_DB_URL: DB, STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', OWNER_EMAILS: 'owner@example.com', APP_URL: 'https://app.test', ANTHROPIC_API_KEY: 'sk-ant-fake', SUPABASE_URL: 'https://auth.test', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', FREE_CREDITS: '', APIFY_TOKEN: 'apify_test' });
 
 // ---------- stand-in for Stripe ----------
 const S = { prices: [], sessions: {}, subs: {}, invoices: {}, customers: {}, calls: [], n: 0, failNext: null };
@@ -66,6 +66,7 @@ function pay(sessionId, { paid = true } = {}) {
   return s;
 }
 const AUTH = { users: {} };
+const APIFY = { delayMs: 0, runs: {}, datasets: {} };
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
 global.fetch = async (url, opts = {}) => {
   const u = new URL(url); const method = opts.method || 'GET';
@@ -76,6 +77,14 @@ global.fetch = async (url, opts = {}) => {
     return json(204, {});
   }
   if (u.hostname === 'api.anthropic.com') return json(200, { model: 'claude-test', content: [{ type: 'text', text: '## Property\nok' }] });
+  if (u.hostname === 'api.apify.com') {
+    if (APIFY.delayMs) await new Promise(r => setTimeout(r, APIFY.delayMs));
+    const run = u.pathname.match(/\/actor-runs\/([^/?]+)/);
+    if (run) return APIFY.runs[run[1]] ? json(200, { data: APIFY.runs[run[1]] }) : json(404, { error: { message: 'no run' } });
+    const ds = u.pathname.match(/\/datasets\/([^/]+)\/items/);
+    if (ds) return APIFY.datasets[ds[1]] ? json(200, APIFY.datasets[ds[1]]) : json(404, { error: { message: 'no dataset' } });
+    return json(404, { error: { message: 'unknown apify ' + u.pathname } });
+  }
   throw new Error('unexpected fetch ' + url);
 };
 
@@ -113,7 +122,7 @@ test('billing', async t => {
     const r = await call({ action: 'plans' });
     assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '7');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '13');
   });
 
   await t.test('Google sign-in through Supabase opens a session and only offers providers that are switched on; an unverified or unknown token is refused', async () => {
@@ -353,6 +362,175 @@ test('billing', async t => {
     assert.equal((await call(Object.assign({ action: 'ai_proposal' }, body), gina)).status, 402);
     const row = (await L.q`select plan, credits from profiles where email = 'gina@example.com'`)[0];
     assert.equal(row.plan, 'free'); assert.equal(row.credits, 0);
+  });
+
+  await t.test('two polls at the end of a search refund unused credits once', async () => {
+    const pat = await signIn('pat@example.com');
+    const u = (await L.q`select user_id from profiles where email = 'pat@example.com'`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_pat_pack' });
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 20, p_reason: 'nationwide_search', p_ref: 'job/pat/1' })).ok, true);
+    const job = await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref) values (${u}, 'export', 'run_pat', 'ds_pat', 'running', 20, 'job/pat/1') returning id`;
+    APIFY.delayMs = 150;
+    APIFY.runs.run_pat = { status: 'SUCCEEDED', defaultDatasetId: 'ds_pat' };
+    APIFY.datasets.ds_pat = [
+      { parcel_id: 'A1', situs_address: '1 Oak St', situs_city: 'Austin', state: 'TX', owner_name: 'Record A' },
+      { parcel_id: 'A2', situs_address: '2 Oak St', situs_city: 'Austin', state: 'TX', owner_name: 'Record B' },
+    ];
+    const [a, b] = await Promise.all([
+      call({ action: 'search_poll', job: job[0].id }, pat),
+      call({ action: 'search_poll', job: job[0].id }, pat),
+    ]);
+    APIFY.delayMs = 0;
+    assert.ok([a.status, b.status].every(s => s === 200), JSON.stringify([a.body, b.body]));
+    // 20 reserved, 2 records returned, 18 refunded. A second refund would leave 36.
+    assert.equal((await me(pat)).credits, 18);
+    const again = await call({ action: 'search_poll', job: job[0].id }, pat);
+    assert.equal(again.status, 200);
+    assert.equal(again.body.status, 'done');
+    assert.equal((await me(pat)).credits, 18);
+    const refunds = await L.q`select count(*)::int as n from credit_ledger where user_id = ${u} and ref = 'job/pat/1' and reason like 'refund%'`;
+    assert.equal(refunds[0].n, 1);
+  });
+
+  await t.test('duplicate refunds are folded back into the balance and the unique index is created', async () => {
+    const email = 'dup-refund@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_dup_pack' });
+    await L.q`drop index if exists credit_ledger_refund_once`;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values (${u}, 10, 'refund_short_results', 'job/dup/1', 0), (${u}, 10, 'refund_short_results', 'job/dup/1', 0)`;
+    await L.q`update profiles set credits = 40 where user_id = ${u}`;
+    await L.q`update meta set value = '7' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const rows = await L.q`select count(*)::int as n from credit_ledger where user_id = ${u} and ref = 'job/dup/1' and reason like 'refund%'`;
+    assert.equal(rows[0].n, 1);
+    const prof = (await L.q`select credits, purchased from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.credits, 30);
+    assert.equal(prof.purchased, 30);
+    const idx = await L.q`select 1 as x from pg_indexes where indexname = 'credit_ledger_refund_once'`;
+    assert.equal(idx.length, 1);
+    const ver = await L.q`select value from meta where key = 'schema_version'`;
+    assert.equal(ver[0].value, '13');
+  });
+
+  await t.test('a subscriber duplicate refund does not keep the extra bought credits', async () => {
+    const email = 'dup-sub@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`drop index if exists credit_ledger_refund_once`;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values
+      (${u}, 20, 'pack:search20', 'cs_test_dup_sub', 0),
+      (${u}, -10, 'nationwide_search', 'job/sub/1', 10),
+      (${u}, 10, 'refund_short_results', 'job/sub/1', 0),
+      (${u}, 10, 'refund_short_results', 'job/sub/1', 0)`;
+    await L.q`update profiles set plan = 'agent', credits = 30, purchased = 30 where user_id = ${u}`;
+    await L.q`update meta set value = '7' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const rows = await L.q`select count(*)::int as n from credit_ledger where user_id = ${u} and ref = 'job/sub/1' and reason like 'refund%'`;
+    assert.equal(rows[0].n, 1);
+    const prof = (await L.q`select credits, purchased, plan from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.plan, 'agent');
+    assert.equal(prof.credits, 20);
+    assert.equal(prof.purchased, 20);
+  });
+
+  await t.test('bought credits already spent are not taken away a second time', async () => {
+    const email = 'dup-spent@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`drop index if exists credit_ledger_refund_once`;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values
+      (${u}, 20, 'pack:search20', 'cs_test_dup_spent', 0),
+      (${u}, -10, 'nationwide_search', 'job/spent/1', 10),
+      (${u}, 10, 'refund_short_results', 'job/spent/1', 0),
+      (${u}, 10, 'refund_short_results', 'job/spent/1', 0)`;
+    await L.q`update profiles set plan = 'agent', credits = 30, purchased = 30 where user_id = ${u}`;
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 6, p_reason: 'nationwide_search', p_ref: 'job/spent/later' })).ok, true);
+    await L.q`update meta set value = '7' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const prof = (await L.q`select credits, purchased from profiles where user_id = ${u}`)[0];
+    // 20 real credits after one refund, then 6 spent, leaves 14. The extra 10 is not subtracted again.
+    assert.equal(prof.credits, 14);
+    assert.equal(prof.purchased, 14);
+  });
+
+  await t.test('a paid plan already cleaned of duplicate rows still loses the extra bought credits', async () => {
+    const email = 'dup-schema9@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`drop index if exists credit_ledger_refund_once`;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values
+      (${u}, 20, 'pack:search20', 'cs_test_dup_s9', 0),
+      (${u}, -10, 'nationwide_search', 'job/s9/1', 10),
+      (${u}, 10, 'refund_short_results', 'job/s9/1', 0)`;
+    await L.q`update profiles set plan = 'agent', credits = 20, purchased = 30 where user_id = ${u}`;
+    await L.q`create unique index if not exists credit_ledger_refund_once on credit_ledger (user_id, ref) where reason like 'refund%' and ref <> ''`;
+    await L.q`update meta set value = '9' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const prof = (await L.q`select credits, purchased, plan from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.plan, 'agent');
+    assert.equal(prof.credits, 20);
+    assert.equal(prof.purchased, 20);
+  });
+
+  await t.test('a subscriber keeps starting credits that were never written to the ledger', async () => {
+    const email = 'free-start@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values (${u}, 20, 'pack:search20', 'cs_test_free_start', 20)`;
+    await L.q`update profiles set plan = 'agent', credits = 28, purchased = 28 where user_id = ${u}`;
+    await L.q`update meta set value = '7' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const prof = (await L.q`select credits, purchased from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.credits, 28);
+    assert.equal(prof.purchased, 28);
+    const start = await L.q`select delta from credit_ledger where user_id = ${u} and reason = 'starting_credits'`;
+    assert.equal(start.length, 1);
+    assert.equal(Number(start[0].delta), 8);
+  });
+
+  await t.test('starting credits already dropped from a paid plan are put back', async () => {
+    const email = 'free-start-low@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values (${u}, 20, 'pack:search20', 'cs_test_free_low', 20)`;
+    await L.q`update profiles set plan = 'agent', credits = 28, purchased = 20 where user_id = ${u}`;
+    await L.q`update meta set value = '11' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const prof = (await L.q`select credits, purchased from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.credits, 28);
+    assert.equal(prof.purchased, 28);
+  });
+
+  await t.test('starting credits the customer already spent are not given back', async () => {
+    const email = 'free-spent@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values
+      (${u}, -10, 'nationwide_search', 'job/free-spent/1', 10),
+      (${u}, 125, 'plan:agent', 'sub:free-spent', 0)`;
+    await L.q`update profiles set plan = 'agent', credits = 125, purchased = 10 where user_id = ${u}`;
+    await L.q`update meta set value = '12' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const prof = (await L.q`select credits, purchased from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.credits, 125);
+    assert.equal(prof.purchased, 0);
+  });
+
+  await t.test('a search that is still settling blocks another search', async () => {
+    const email = 'settle-block@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`insert into searches (user_id, status, created_at) values (${u}, 'settling', now())`;
+    await assert.rejects(() => L.guard({ id: u, email, plan: 'free' }, 'search', 0.01), /already have a search/);
+    await L.q`delete from searches where user_id = ${u}`;
   });
 
   await t.test('the ledger adds up to every balance', async () => {
