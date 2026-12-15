@@ -16,42 +16,107 @@
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js" integrity="sha384-z2hqtpr/vSDZ8zSjLOiNgnR/mpU799AD93s6rvkNJLI6Hl0YlKXEhDtREzNT749S" crossorigin="anonymous" defer></script>
 <style>
-:root{--paper:#F1F4EF;--ink:#16211C;--muted:#5D6B63;--line:#CBD3CC;--pine:#2F5A45;--pine-deep:#1E3D2E;--ochre:#C98F1F;--alert:#B3432B;--white:#fff;--fill:#E3E9E2;--r:10px;--rs:6px;--shadow:0 1px 0 rgba(22,33,28,.06),0 6px 20px rgba(22,33,28,.06);--mist:#D7E4DC;--sky:#8FB8C9;--foam:rgba(255,255,255,.42)}
+/* Palette + Liquid Glass tokens (pine/ochre, Fraunces/Figtree) */
+:root{
+  --paper:#F1F4EF;--ink:#16211C;--muted:#5D6B63;--line:#CBD3CC;--pine:#2F5A45;--pine-deep:#1E3D2E;--ochre:#C98F1F;--alert:#B3432B;--white:#fff;--fill:#E3E9E2;
+  --r:14px;--rs:8px;--mist:#D7E4DC;--sky:#8FB8C9;--foam:rgba(255,255,255,.42);
+  --glass-bg:rgba(255,255,255,.58);--glass-bg-strong:rgba(255,255,255,.9);--glass-bg-soft:rgba(241,244,239,.78);
+  --glass-border:rgba(255,255,255,.62);--glass-edge:rgba(255,255,255,.82);--glass-line:rgba(22,33,28,.12);
+  --glass-blur:20px;--glass-sat:1.45;
+  --glass-shadow:0 1px 0 rgba(255,255,255,.6) inset,0 -1px 0 rgba(22,33,28,.05) inset,0 10px 32px rgba(30,61,46,.1),0 2px 6px rgba(22,33,28,.05);
+  --glass-shadow-sm:0 1px 0 rgba(255,255,255,.55) inset,0 4px 16px rgba(30,61,46,.07);
+  --shadow:var(--glass-shadow);
+  --app-wash:radial-gradient(980px 520px at 8% -5%,rgba(143,184,201,.42),transparent 58%),radial-gradient(820px 460px at 92% 0%,rgba(201,143,31,.22),transparent 52%),radial-gradient(900px 520px at 70% 100%,rgba(47,90,69,.2),transparent 55%),radial-gradient(640px 380px at 30% 70%,rgba(215,228,220,.55),transparent 60%),linear-gradient(165deg,#D9E5DD 0%,#E8EEE8 38%,var(--paper) 68%,#DCE6DF 100%);
+}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--paper);color:var(--ink);font-family:Figtree,system-ui,sans-serif;font-size:16px;line-height:1.5}
+body{margin:0;background:var(--paper);background-image:var(--app-wash);background-attachment:fixed;color:var(--ink);font-family:Figtree,system-ui,sans-serif;font-size:16px;line-height:1.5;min-height:100svh}
+body:not(.landing-on)::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:radial-gradient(circle at 18% 32%,rgba(255,255,255,.35),transparent 28%),radial-gradient(circle at 82% 58%,rgba(143,184,201,.18),transparent 32%);opacity:.9}
 h1,h2,h3{margin:0;font-weight:600;line-height:1.15}
 h1{font-family:Fraunces,Georgia,serif;font-size:2.3rem;font-weight:500;letter-spacing:-.01em}
 h2{font-size:1.25rem}h3{font-size:1.02rem}
 p{margin:0 0 .75rem}button{font:inherit;cursor:pointer}a{color:var(--pine)}
 .num{font-family:Fraunces,Georgia,serif;font-weight:500;font-variant-numeric:tabular-nums}
-input,select,textarea{font:inherit;color:var(--ink);background:var(--white);border:1px solid var(--line);border-radius:var(--rs);padding:.55rem .7rem;width:100%;min-height:42px}
+
+/* Shared glass surface — solid fallback first, blur when supported */
+.glass,.card,.tier,.pcard,.top,.mnav,.toast,.tblwrap,.letter,.ai-brief,.offer,.empty,.mode,.chip,.sortbar select,input,select,textarea{
+  background:var(--glass-bg-strong);
+  border:1px solid var(--glass-line);
+  box-shadow:var(--glass-shadow-sm);
+}
+.glass,.card,.tier,.pcard,.top,.mnav,.tblwrap,.letter,.ai-brief,.offer,.empty{
+  border-radius:var(--r);
+  position:relative;
+  background:
+    linear-gradient(145deg,rgba(255,255,255,.55),rgba(255,255,255,0) 42%),
+    var(--glass-bg-strong);
+  border-color:var(--glass-line);
+  box-shadow:var(--glass-shadow);
+}
+.glass::before,.card::before,.tier::before,.pcard::before,.top::before,.mnav::before{
+  content:"";pointer-events:none;position:absolute;inset:0;border-radius:inherit;
+  box-shadow:inset 0 1px 0 var(--glass-edge),inset 0 0 0 1px rgba(255,255,255,.22);
+}
+@supports ((backdrop-filter:blur(2px)) or (-webkit-backdrop-filter:blur(2px))){
+  .glass,.card,.tier,.pcard,.top,.mnav,.tblwrap,.letter,.ai-brief,.offer,.empty,.mode,.chip{
+    background:
+      linear-gradient(145deg,rgba(255,255,255,.42),rgba(255,255,255,0) 40%),
+      var(--glass-bg);
+    -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
+    backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
+    border-color:var(--glass-border);
+  }
+  .top,.mnav{background:linear-gradient(180deg,rgba(255,255,255,.7),rgba(241,244,239,.52));}
+  input,select,textarea{
+    background:rgba(255,255,255,.78);
+    -webkit-backdrop-filter:blur(12px) saturate(1.25);
+    backdrop-filter:blur(12px) saturate(1.25);
+    border-color:rgba(22,33,28,.14);
+  }
+  .toast{
+    background:rgba(22,33,28,.82);
+    -webkit-backdrop-filter:blur(16px) saturate(1.3);
+    backdrop-filter:blur(16px) saturate(1.3);
+    border:1px solid rgba(255,255,255,.18);
+  }
+  .glass-deep{
+    background:linear-gradient(160deg,rgba(255,255,255,.5),rgba(231,238,232,.55));
+    -webkit-backdrop-filter:blur(22px) saturate(1.4);
+    backdrop-filter:blur(22px) saturate(1.4);
+  }
+}
+.glass-inset{box-shadow:var(--glass-shadow-sm),inset 0 1px 0 var(--glass-edge)}
+
+input,select,textarea{font:inherit;color:var(--ink);border-radius:var(--rs);padding:.55rem .7rem;width:100%;min-height:42px}
 textarea{min-height:120px;resize:vertical}
 input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--ochre);outline-offset:1px}
 label{display:block;font-size:.88rem;font-weight:500;color:var(--muted);margin-bottom:.3rem}
 .field{margin-bottom:.9rem}.row{display:grid;gap:.8rem;grid-template-columns:1fr 1fr}
-.btn{display:inline-flex;align-items:center;gap:.4rem;border:1px solid var(--pine);background:var(--pine);color:#fff;border-radius:var(--rs);padding:.6rem 1rem;font-weight:600;min-height:42px;text-decoration:none}
-.btn:hover{background:var(--pine-deep)}.btn.ghost{background:transparent;color:var(--pine)}.btn.ghost:hover{background:var(--fill)}
+.btn{display:inline-flex;align-items:center;gap:.4rem;border:1px solid var(--pine);background:var(--pine);color:#fff;border-radius:var(--rs);padding:.6rem 1rem;font-weight:600;min-height:42px;text-decoration:none;transition:background .18s ease,transform .18s ease,box-shadow .18s ease}
+.btn:hover{background:var(--pine-deep)}.btn.ghost{background:rgba(255,255,255,.35);color:var(--pine);border-color:rgba(47,90,69,.28)}.btn.ghost:hover{background:rgba(227,233,226,.85)}
 .btn.sm{padding:.35rem .7rem;min-height:34px;font-size:.88rem}
-.tiers{display:grid;gap:.7rem;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.tier{border:1px solid var(--line);border-radius:var(--r);padding:.9rem;background:var(--white);color:var(--ink);display:flex;flex-direction:column;gap:.35rem;text-align:left}.tier.cur{border-color:var(--pine);box-shadow:inset 0 0 0 1px var(--pine)}.tier .price{font-size:1.7rem;line-height:1.1}.tier ul{margin:.2rem 0 .5rem;padding-left:1.1rem;font-size:.9rem;color:var(--muted);flex:1}.tier .btn{justify-content:center}.btn[disabled]{opacity:.55;cursor:default}
-.land-pricing{margin-top:1.4rem;max-width:60rem}.land-pricing h2{margin-bottom:.2rem}.land-pricing .packs{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0 1rem}.land-pricing .packs .btn{background:rgba(255,255,255,.94);color:var(--ink);border-color:transparent}.btn.warn{background:var(--alert);border-color:var(--alert)}
-.top{position:sticky;top:0;z-index:20;background:var(--paper);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:calc(.7rem + env(safe-area-inset-top)) 1.2rem .7rem}
-.brand{font-family:Fraunces,Georgia,serif;font-size:1.35rem;font-weight:600;letter-spacing:-.01em;display:flex;align-items:center;gap:.5rem}
+.tiers{display:grid;gap:.7rem;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.tier{padding:.9rem;color:var(--ink);display:flex;flex-direction:column;gap:.35rem;text-align:left}
+.tier.cur{border-color:rgba(47,90,69,.45);box-shadow:var(--glass-shadow),0 0 0 1px rgba(47,90,69,.35)}
+.tier .price{font-size:1.7rem;line-height:1.1}.tier ul{margin:.2rem 0 .5rem;padding-left:1.1rem;font-size:.9rem;color:var(--muted);flex:1}.tier .btn{justify-content:center}.btn[disabled]{opacity:.55;cursor:default}
+.land-pricing{margin-top:1.4rem;max-width:60rem}.land-pricing h2{margin-bottom:.2rem;color:#F5F8F5}.land-pricing .hint{color:rgba(245,248,245,.78)}.land-pricing .packs{display:flex;gap:.5rem;flex-wrap:wrap;margin:.5rem 0 1rem}.land-pricing .packs .btn{background:rgba(255,255,255,.94);color:var(--ink);border-color:transparent}.land-pricing .tier{color:var(--ink)}.btn.warn{background:var(--alert);border-color:var(--alert)}
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:1rem;padding:calc(.7rem + env(safe-area-inset-top)) 1.2rem .7rem;border-radius:0;border-left:0;border-right:0;border-top:0}
+.brand{font-family:Fraunces,Georgia,serif;font-size:1.35rem;font-weight:600;letter-spacing:-.01em;display:flex;align-items:center;gap:.5rem;position:relative;z-index:1}
 .brand svg{width:26px;height:26px}
-.nav{display:flex;gap:.2rem;margin-left:1rem}
-.nav button{background:none;border:0;padding:.45rem .7rem;border-radius:var(--rs);color:var(--muted);font-weight:500}
-.nav button.on{background:var(--fill);color:var(--ink)}
-.mode{margin-left:auto;display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--white)}
+.nav{display:flex;gap:.2rem;margin-left:1rem;position:relative;z-index:1}
+.nav button{background:none;border:0;padding:.45rem .7rem;border-radius:var(--rs);color:var(--muted);font-weight:500;transition:background .15s ease,color .15s ease}
+.nav button.on{background:rgba(227,233,226,.85);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.6)}
+.mode{margin-left:auto;display:flex;border-radius:999px;overflow:hidden;position:relative;z-index:1}
 .mode button{border:0;background:none;padding:.4rem .9rem;color:var(--muted);font-weight:500}
 .mode button.on{background:var(--ink);color:#fff}
-.wrap{max-width:1180px;margin:0 auto;padding:1.4rem 1.2rem 6rem}
+.wrap{max-width:1180px;margin:0 auto;padding:1.4rem 1.2rem 6rem;position:relative;z-index:1}
 .view{display:none}.view.on{display:block}
-.card{background:var(--white);border:1px solid var(--line);border-radius:var(--r);padding:1.1rem 1.2rem;box-shadow:var(--shadow)}
+.card{padding:1.1rem 1.2rem}
 .grid{display:grid;gap:1rem}
 @media(min-width:900px){.grid.side{grid-template-columns:330px 1fr}.grid.two{grid-template-columns:1fr 1fr}}
-.tag{display:inline-block;font-size:.78rem;font-weight:600;padding:.15rem .5rem;border-radius:4px;background:var(--fill);color:var(--pine-deep)}
+.tag{display:inline-block;font-size:.78rem;font-weight:600;padding:.15rem .5rem;border-radius:4px;background:rgba(227,233,226,.9);color:var(--pine-deep)}
 .tag.off{background:#EEF0D8;color:#6B6A1E}.tag.on{background:#DCE8F3;color:#1F4E7A}.tag.demo{background:#F3E9D1;color:#7A5A12}
 .muted{color:var(--muted)}.small{font-size:.86rem}
-.hr{border:0;border-top:1px solid var(--line);margin:1rem 0}
+.hr{border:0;border-top:1px solid rgba(22,33,28,.1);margin:1rem 0}
 .hero{display:grid;gap:1.5rem;align-items:center;padding:1.5rem 0 2rem}
 @media(min-width:900px){.hero{grid-template-columns:1.1fr .9fr;padding:2.5rem 0 3rem}}
 .hero p.lead{font-size:1.12rem;max-width:34rem;color:#2E3B35}
@@ -60,6 +125,7 @@ label{display:block;font-size:.88rem;font-weight:500;color:var(--muted);margin-b
 .dial .center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .dial .center .num{font-size:4.2rem;line-height:1}
 /* Liquid landing (full-bleed first viewport) */
+body.landing-on{background:#1E3D2E;background-image:none}
 body.landing-on .top,body.landing-on .mnav,body.landing-on .wrap>section:not(#v-home){display:none!important}
 body.landing-on .wrap{max-width:none;padding:0;margin:0}
 #v-home.liquid.on{position:relative;min-height:100svh;overflow:hidden;display:grid;place-items:center;padding:calc(1.2rem + env(safe-area-inset-top)) 1.2rem calc(1.6rem + env(safe-area-inset-bottom))}
@@ -79,7 +145,7 @@ body.landing-on .wrap{max-width:none;padding:0;margin:0}
 .liquid-cta .btn.primary:hover{background:#fff}
 .liquid-cta .btn.glass{background:rgba(255,255,255,.14);color:#fff}
 .liquid-cta .btn.glass:hover{background:rgba(255,255,255,.24)}
-.liquid-auth{margin-top:.4rem;padding:1rem 1.05rem;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.12);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:14px;max-width:28rem;animation:liquidRise 1.1s .15s ease both}
+.liquid-auth{margin-top:.4rem;padding:1rem 1.05rem;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.12);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);border-radius:14px;max-width:28rem;animation:liquidRise 1.1s .15s ease both;box-shadow:0 1px 0 rgba(255,255,255,.35) inset,0 12px 32px rgba(22,33,28,.12)}
 @media(max-width:899px){
  .liquid-content{padding-bottom:4.5rem}
  #navSignIn{font-size:.78rem;padding:.35rem .55rem;white-space:nowrap}
@@ -98,61 +164,76 @@ body.landing-on .wrap{max-width:none;padding:0;margin:0}
 @keyframes liquidPulse{0%,100%{transform:scale(1);opacity:.4}50%{transform:scale(1.12);opacity:.65}}
 @keyframes liquidSheen{0%,100%{transform:translateX(-12%)}50%{transform:translateX(10%)}}
 @keyframes liquidRise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
-@media(prefers-reduced-motion:reduce){.liquid-blob,.liquid-sheen,.liquid-content,.liquid-auth{animation:none!important}}
+@keyframes glassIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.view.on .card,.view.on .pcard,.view.on .tier{animation:glassIn .45s ease both}
+.view.on .card:nth-child(2),.view.on .pcard:nth-child(2){animation-delay:.05s}
+.view.on .card:nth-child(3),.view.on .pcard:nth-child(3){animation-delay:.1s}
 .bar{display:grid;grid-template-columns:150px 1fr 44px;align-items:center;gap:.7rem;margin:.45rem 0;font-size:.92rem}
-.bar .track{height:8px;background:var(--fill);border-radius:99px;overflow:hidden}
+.bar .track{height:8px;background:rgba(227,233,226,.9);border-radius:99px;overflow:hidden;box-shadow:inset 0 1px 2px rgba(22,33,28,.08)}
 .bar .fillb{height:100%;background:var(--pine);border-radius:99px}
 .bar .fillb.o{background:var(--ochre)}.bar .fillb.r{background:var(--alert)}
 .bar .v{text-align:right}
 .plist{display:grid;gap:.8rem}
-.pcard{display:grid;grid-template-columns:auto 1fr auto;gap:1rem;align-items:center;cursor:pointer}
-.pcard:hover{border-color:var(--pine)}
+.pcard{display:grid;grid-template-columns:auto 1fr auto;gap:1rem;align-items:center;cursor:pointer;padding:.9rem 1rem;transition:border-color .18s ease,transform .18s ease}
+.pcard:hover{border-color:rgba(47,90,69,.45);transform:translateY(-1px)}
 .ring{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;font-size:1.35rem;position:relative}
-.ring i{position:absolute;inset:5px;border-radius:50%;background:var(--white)}
+.ring i{position:absolute;inset:5px;border-radius:50%;background:rgba(255,255,255,.92)}
 .ring b{position:relative;font-weight:500}
 .pcard .meta{font-size:.9rem;color:var(--muted)}
 .pcard .right{text-align:right}
 .pcard .right .num{font-size:1.15rem}
-.chip{display:inline-flex;align-items:center;gap:.3rem;border:1px solid var(--line);background:var(--white);border-radius:999px;padding:.25rem .7rem;font-size:.85rem;margin:.15rem .25rem .15rem 0;cursor:pointer}
-.chip.on{border-color:var(--ink);background:var(--ink);color:#fff}
+.chip{display:inline-flex;align-items:center;gap:.3rem;border-radius:999px;padding:.25rem .7rem;font-size:.85rem;margin:.15rem .25rem .15rem 0;cursor:pointer}
+.chip.on{border-color:var(--ink);background:var(--ink);color:#fff;box-shadow:none}
 .sortbar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.6rem 0 1rem}
-.sortbar select{width:auto;min-height:36px;padding:.35rem .6rem}
+.sortbar select{width:auto;min-height:36px;padding:.35rem .6rem;border-radius:999px}
 .kv{display:grid;grid-template-columns:1fr 1fr;gap:.4rem 1rem;font-size:.93rem}
 .kv div span{display:block;color:var(--muted);font-size:.8rem}
-.offer{border:1px solid var(--line);border-left:4px solid var(--ochre);border-radius:var(--rs);padding:.8rem 1rem;margin-bottom:.8rem;background:#FCFCFA}
+.offer{border-left:4px solid var(--ochre);padding:.8rem 1rem;margin-bottom:.8rem}
 .offer h3{margin-bottom:.25rem}.offer .why{font-size:.9rem;color:var(--muted)}
 .offer .terms{font-size:.95rem;margin:.4rem 0}
-.risk{border-left:4px solid var(--alert);background:#FBF4F2;padding:.6rem .9rem;border-radius:var(--rs);margin:.4rem 0;font-size:.92rem}
-.ok{border-left:4px solid var(--pine);background:#F0F5F1;padding:.6rem .9rem;border-radius:var(--rs);margin:.4rem 0;font-size:.92rem}
-table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;padding:.5rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:500;font-size:.82rem}
-.tblwrap{overflow:auto}
-.letter{white-space:pre-wrap;font-family:Fraunces,Georgia,serif;font-size:1rem;line-height:1.6;background:#FCFCFA;border:1px solid var(--line);padding:1.2rem;border-radius:var(--rs)}
-.ai-brief{white-space:pre-wrap;font-size:.95rem;line-height:1.55;background:#F7FAF7;border:1px solid var(--line);padding:1rem 1.1rem;border-radius:var(--rs);margin-top:.7rem}
+.risk{border-left:4px solid var(--alert);background:rgba(251,244,242,.92);padding:.6rem .9rem;border-radius:var(--rs);margin:.4rem 0;font-size:.92rem;box-shadow:var(--glass-shadow-sm)}
+.ok{border-left:4px solid var(--pine);background:rgba(240,245,241,.92);padding:.6rem .9rem;border-radius:var(--rs);margin:.4rem 0;font-size:.92rem;box-shadow:var(--glass-shadow-sm)}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;padding:.5rem .5rem;border-bottom:1px solid rgba(22,33,28,.08);vertical-align:top}th{color:var(--muted);font-weight:500;font-size:.82rem}
+.tblwrap{overflow:auto;padding:.15rem .35rem}
+.letter{white-space:pre-wrap;font-family:Fraunces,Georgia,serif;font-size:1rem;line-height:1.6;padding:1.2rem}
+.ai-brief{white-space:pre-wrap;font-size:.95rem;line-height:1.55;padding:1rem 1.1rem;margin-top:.7rem}
 .ai-brief h3{margin:.85rem 0 .25rem;font-size:1rem}.ai-brief h3:first-child{margin-top:0}
-.toast{position:fixed;left:50%;bottom:5.2rem;transform:translateX(-50%);background:var(--ink);color:#fff;padding:.6rem 1rem;border-radius:999px;font-size:.9rem;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50}
+.toast{position:fixed;left:50%;bottom:5.2rem;transform:translateX(-50%);background:var(--ink);color:#fff;padding:.65rem 1.1rem;border-radius:999px;font-size:.9rem;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;z-index:50;max-width:min(92vw,28rem);text-align:center;box-shadow:0 10px 30px rgba(22,33,28,.28)}
 .toast.on{opacity:1}
-.weights input[type=range]{width:100%;min-height:auto;padding:0;border:0}
-.empty{padding:2rem;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--r)}
+.auth-gate{margin-top:.75rem;padding:.85rem 1rem;border:1px dashed rgba(22,33,28,.16);border-radius:var(--rs);background:rgba(227,233,226,.75);display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;justify-content:space-between;box-shadow:var(--glass-shadow-sm)}
+.auth-gate p{margin:0;flex:1 1 14rem}
+#nationCard.is-locked input,#nationCard.is-locked select,#nationCard.is-locked button:not(.auth-gate-btn){pointer-events:none;opacity:.55}
+.weights input[type=range]{width:100%;min-height:auto;padding:0;border:0;background:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+.empty{padding:2rem;text-align:center;color:var(--muted);border-style:dashed}
 .steps{display:grid;gap:.9rem}@media(min-width:700px){.steps{grid-template-columns:repeat(3,1fr)}}
 .steps .card h3{margin-bottom:.3rem}
 .mnav{display:none}
 @media(max-width:899px){
  .nav{display:none}.mode{margin-left:auto}
- .mnav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;bottom:0;left:0;right:0;background:var(--white);border-top:1px solid var(--line);z-index:30;padding-bottom:env(safe-area-inset-bottom)}
+ .mnav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;bottom:0;left:0;right:0;z-index:30;padding-bottom:env(safe-area-inset-bottom);border-radius:0;border-left:0;border-right:0;border-bottom:0}
  .wrap{padding-bottom:calc(4.5rem + env(safe-area-inset-bottom))}
- .mnav button{border:0;background:none;padding:.55rem .2rem .5rem;font-size:.72rem;color:var(--muted);display:grid;justify-items:center;gap:.15rem;font-weight:500}
+ .mnav button{border:0;background:none;padding:.55rem .2rem .5rem;font-size:.72rem;color:var(--muted);display:grid;justify-items:center;gap:.15rem;font-weight:500;position:relative;z-index:1}
  .mnav button svg{width:22px;height:22px}.mnav button.on{color:var(--pine)}
  .pcard{grid-template-columns:auto 1fr}.pcard .right{grid-column:2;text-align:left}
  .bar{grid-template-columns:110px 1fr 40px}.kv{grid-template-columns:1fr 1fr}
  .row{grid-template-columns:1fr}
 }
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
-@media print{.top,.mnav,.noprint{display:none!important}.wrap{padding:0}}
+@media(prefers-reduced-motion:reduce){
+ *{transition:none!important;animation:none!important}
+ .liquid-blob,.liquid-sheen,.liquid-content,.liquid-auth,.view.on .card,.view.on .pcard,.view.on .tier{animation:none!important}
+ .pcard:hover{transform:none}
+}
+@media print{
+ .top,.mnav,.noprint{display:none!important}.wrap{padding:0}
+ body{background:#fff;background-image:none}
+ .card,.tier,.pcard,.tblwrap,.letter,.ai-brief,.offer,.empty{background:#fff!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+ .card::before,.tier::before,.pcard::before{display:none}
+}
 </style>
 <script>window.LS_CONFIG={};</script>
 </head>
 <body class="landing-on">
-<header class="top">
+<header class="top glass">
  <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 20l6-14 4 8 3-5 5 11z"/><path d="M3 20h18"/></svg>Landscape</div>
  <nav class="nav" aria-label="Sections">
   <button data-go="home" class="on">Start</button><button data-go="search">Search</button><button data-go="results">Parcels</button><button data-go="compare">Compare</button><button data-go="data">Data</button>
@@ -198,7 +279,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
 
 <section id="v-search" class="view">
  <div class="grid side">
-  <div class="card">
+  <div class="card glass">
    <h2>Search box</h2>
    <p class="small muted">These filters and weights drive every score.</p>
    <div class="field"><label>Town / city</label><input id="f-town" placeholder="Londonderry"></div>
@@ -277,7 +358,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
    <button class="btn" id="addOne">Add property</button>
   </div>
   <div>
-   <div class="card" id="liveCard">
+   <div class="card glass glass-deep" id="liveCard">
     <h2 style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">Pull live records <span id="connPill" class="small" style="font-weight:500;padding:.15rem .55rem;border-radius:999px;background:var(--line,#eee)">Checking connection…</span></h2>
     <p class="small muted">Fills your list straight from public sources. New Hampshire pulls are free. For any other U.S. county, use <b>Find candidates nationwide</b> below.</p>
     <div class="row"><div class="field"><label>Town</label><input id="l-town" placeholder="Londonderry"></div><div class="field"><label>State</label><input id="l-state" placeholder="NH" maxlength="2"></div></div>
@@ -288,7 +369,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
     <div style="margin-top:.5rem"><button class="btn ghost small" id="checkConn" type="button" style="display:none">Re-check connection</button><pre id="connOut" class="small" style="white-space:pre-wrap;margin:.4rem 0 0;padding:.5rem;border:1px solid var(--line,#ddd);border-radius:8px;display:none"></pre></div>
     <details class="small muted" style="margin-top:.5rem"><summary>How this works</summary><p style="margin-top:.5rem">Step 1 reads the state parcel map (every lot, address, land-use code, acreage). Step 2 opens each parcel's town assessor card for owner name, mailing address, assessed values, sale history and building details — it runs about one card per second, so pull a focused set. Step 3 reads any listings page you paste (LandWatch, Realtor.com, a brokerage search) and merges the address + asking price into your list, so an off-market parcel that goes on sale shows both records. Owner details are public record; use them for a purchase inquiry only.</p><p>Advanced: server address <input id="l-api" placeholder="leave blank when using the hosted app" style="min-height:32px;padding:.3rem .5rem"></p></details>
    </div>
-   <div class="card" style="margin-top:1rem" id="nationCard">
+   <div class="card glass glass-deep" style="margin-top:1rem" id="nationCard">
     <h2 style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">Find candidates nationwide <span id="creditPill" class="small" style="font-weight:500;padding:.15rem .55rem;border-radius:999px;background:var(--line,#eee)">Sign in to see credits</span></h2>
     <p class="small muted">Owner name, mailing address, values and last sale straight from the county assessor roll, for whole counties, towns or ZIP codes. 1 credit = 1 parcel record. Results are scored and ranked the moment they land. <a href="#" id="covLink">Which areas are covered?</a></p>
     <div id="covOut" class="small" style="display:none;max-height:180px;overflow:auto;border:1px solid var(--line,#ddd);border-radius:8px;padding:.5rem;margin-bottom:.6rem"></div>
@@ -300,7 +381,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
     <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button class="btn ghost" id="previewNation">Preview count (free)</button><button class="btn" id="findNation">Find candidates</button></div>
     <div class="small" id="nationStatus" style="min-height:1.4em;margin-top:.4rem"></div>
    </div>
-   <div class="card" style="margin-top:1rem" id="acctCard">
+   <div class="card glass glass-deep" style="margin-top:1rem" id="acctCard">
     <h2>Account &amp; credits</h2>
     <div id="acctOut">
      <div class="oauth-row" id="acctOauth" style="display:flex;flex-direction:column;gap:.45rem;margin-bottom:.7rem"></div>
@@ -353,7 +434,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
 
 </main>
 
-<nav class="mnav" aria-label="Sections">
+<nav class="mnav glass" aria-label="Sections">
  <button data-go="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11l9-8 9 8v10H3z"/></svg>Start</button>
  <button data-go="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Search</button>
  <button data-go="results"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Parcels</button>
@@ -545,7 +626,7 @@ function renderDetail(p){const {d,sl}=score(p);const of=offers(p);const star=S.s
  const letterText=()=>{const el=$('#letterTxt');return el?el.textContent:letter(p)};
  const cl=$('#copyLetter');if(cl)cl.onclick=()=>{navigator.clipboard.writeText(letterText()).then(()=>toast('Letter copied'))};
  const briefBtn=$('#aiBriefBtn');if(briefBtn)briefBtn.onclick=async()=>{
-  if(!SESSION){toast('Sign in first to use Claude');go('data');$('#acct-email')&&$('#acct-email').focus();return}
+  if(!requireSession('Sign in first to use Claude'))return;
   briefBtn.disabled=true;toast('Claude is writing the brief…');
   try{const sig=briefSig(p);const j=await api(Object.assign({action:'ai_brief'},aiPayload(p)));AI_VIEW[p.id]=Object.assign(AI_VIEW[p.id]||{},{brief:j.text,briefSig:sig});const out=$('#aiBriefOut');out.style.display='block';out.innerHTML=renderAiMd(j.text);toast('Brief ready')}
   catch(e){toast(e.message||'Claude brief failed')}finally{briefBtn.disabled=false}
@@ -553,7 +634,7 @@ function renderDetail(p){const {d,sl}=score(p);const of=offers(p);const star=S.s
  const propBtn=$('#aiProposalBtn'),copyProp=$('#copyProposal');
  if(cachedBrief&&copyProp){copyProp.style.display='';copyProp.onclick=()=>navigator.clipboard.writeText(cachedBrief).then(()=>toast('Proposal copied'))}
  if(propBtn)propBtn.onclick=async()=>{
-  if(!SESSION){toast('Sign in first to use Claude');go('data');$('#acct-email')&&$('#acct-email').focus();return}
+  if(!requireSession('Sign in first to use Claude'))return;
   if(ME&&ME.limits&&!ME.limits.proposal){toast('The proposal pack is part of the Broker and Investor editions');showPricing();return}
   propBtn.disabled=true;toast('Claude is writing the proposal pack…');
   try{
@@ -565,7 +646,7 @@ function renderDetail(p){const {d,sl}=score(p);const of=offers(p);const star=S.s
   }catch(e){toast(e.message||'Claude proposal failed');if(/edition/i.test(e.message||''))showPricing()}finally{propBtn.disabled=false}
  };
  const aiLetterBtn=$('#aiLetterBtn');if(aiLetterBtn)aiLetterBtn.onclick=async()=>{
-  if(!SESSION){toast('Sign in first to use Claude');go('data');$('#acct-email')&&$('#acct-email').focus();return}
+  if(!requireSession('Sign in first to use Claude'))return;
   aiLetterBtn.disabled=true;toast('Claude is polishing the letter…');
   try{
    const sig=letterSig(p);
@@ -710,22 +791,59 @@ function parseListingsHtml(html,pageUrl){const out=[],seen=new Set();const add=l
 // ---- Accounts, credits, nationwide search (hosted app) ----
 let SESSION=null;try{SESSION=JSON.parse(localStorage.getItem('ls_session')||'null')}catch(_){SESSION=null}
 let AUTH_CFG=null,SB=null;
-function setSession(sess){SESSION=sess;try{if(sess)localStorage.setItem('ls_session',JSON.stringify(sess));else localStorage.removeItem('ls_session')}catch(_){}syncSignInChrome()}
-function syncSignInChrome(){const b=$('#navSignIn');if(!b)return;b.textContent=SESSION?'Account':'Sign in';b.onclick=()=>{if(SESSION)go('data');else{go('home');const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'nearest'})}}}
+function setSession(sess){SESSION=sess;try{if(sess)localStorage.setItem('ls_session',JSON.stringify(sess));else localStorage.removeItem('ls_session')}catch(_){}syncSignInChrome();syncPaidGates()}
+function syncSignInChrome(){const b=$('#navSignIn');if(!b)return;b.textContent=SESSION?'Account':'Sign in';b.onclick=()=>{if(SESSION)go('data');else promptSignIn()}}
 function hostedOk(){return !/claude\.ai$/.test(location.hostname)&&(location.protocol!=='file:'||NATIVE)&&!!apiUrl()}
+function hostedOrigin(){const u=apiUrl();if(u)return u.replace(/\/api\/landscape$/,'');const cfg=(window.LS_CONFIG&&window.LS_CONFIG.apiBase)||'';if(cfg&&!/^__/.test(cfg))return cfg.replace(/\/$/,'');if(/^https?:/.test(location.protocol))return location.origin;return ''}
+function promptSignIn(msg){if(msg)toast(msg);go('home');setTimeout(()=>{const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});const le=$('#land-email');if(le)le.focus({preventScroll:true})},80)}
+function requireSession(msg){if(SESSION)return true;promptSignIn(msg||'Sign in to continue');return false}
+function syncPaidGates(){
+  const nation=$('#nationCard');if(!nation)return;
+  let gate=$('#nationGate');
+  if(!SESSION){
+    nation.classList.add('is-locked');
+    if(!gate){
+      gate=document.createElement('div');gate.id='nationGate';gate.className='auth-gate';
+      gate.innerHTML='<p class="small">Nationwide owner records use credits. Sign in to preview counts or buy a search.</p><button type="button" class="btn sm auth-gate-btn" id="nationGateSignIn">Sign in</button>';
+      nation.appendChild(gate);
+      $('#nationGateSignIn').onclick=()=>promptSignIn('Sign in to search nationwide');
+    }
+  }else{
+    nation.classList.remove('is-locked');
+    if(gate)gate.remove();
+  }
+}
+function authErrorMessage(err,kind){
+  const raw=String((err&&(err.message||err.error_description||err.msg||err.error))||(typeof err==='string'?err:'')||'');
+  const low=raw.toLowerCase();
+  if(kind==='provider_off'||/provider is not enabled|unsupported provider/.test(low))
+    return 'That sign-in provider is off. In Supabase open Authentication → Providers, enable it with the client id/secret from Google / GitHub / Apple, then try again.';
+  if(kind==='code_expired'||/expired|otp_expired|flow state.*expired|email link is invalid or has expired/.test(low))
+    return 'That code or sign-in link expired. Request a new email code, or tap the provider button again.';
+  if(/too many (codes|tries|requests)/.test(low))return raw;
+  if(/access_denied|user.?denied|cancelled|canceled|consent/.test(low))
+    return 'Sign-in was cancelled. Nothing changed on your account.';
+  if(/code.?verifier|pkce|both auth code and code verifier|unable to exchange/.test(low))
+    return 'Sign-in could not finish on this device (security check failed). Close the browser window and try again from Landscape.';
+  if(/no email|email we can use|not verified|email_not_confirmed|confirmed_at/.test(low))
+    return 'That account has no verified email we can use. Allow email access for the provider, or sign in with an email code instead.';
+  if(/supabase auth is not configured|anon_key|supabase_url/.test(low))
+    return 'OAuth is not configured on the server yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in Vercel, enable providers in Supabase Auth, and redeploy.';
+  if(/resend|sign-in emails are not/.test(low))
+    return 'Email codes are off until RESEND_API_KEY is set in Vercel (and a verified MAIL_FROM domain for real customers).';
+  if(/network|failed to fetch|load failed|offline/.test(low))
+    return 'Network error during sign-in. Check your connection and try again.';
+  if(raw&&raw.length<200&&!/^[0-9]+$/.test(raw))return raw;
+  return 'Sign-in failed. Try an email code, or check Supabase Authentication settings.';
+}
 const OAUTH_LABEL={google:'Continue with Google',github:'Continue with GitHub',apple:'Continue with Apple'};
 function oauthButtonHtml(provider,extraClass){const label=OAUTH_LABEL[provider]||('Continue with '+provider);return '<button class="btn oauth '+(extraClass||'')+'" type="button" data-oauth="'+esc(provider)+'">'+esc(label)+'</button>'}
 function paintOauthButtons(){
   const providers=(AUTH_CFG&&AUTH_CFG.enabled&&AUTH_CFG.providers)||[];
   const land=$('#oauthButtons'),acct=$('#acctOauth');
-  // Capacitor WebView cannot complete hosted OAuth redirects yet — keep email codes there.
-  if(NATIVE){
-    if(land)land.innerHTML='<p class="small muted">In the iPhone app, sign in with an email code. OAuth works in Safari / the hosted site.</p>';
-    if(acct)acct.innerHTML='';
-    return;
-  }
   const why=(AUTH_CFG&&AUTH_CFG.why)||'OAuth is off until providers are enabled in Supabase Auth (Authentication → Providers) and SUPABASE_URL + SUPABASE_ANON_KEY are set in Vercel.';
-  const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'<p class="small muted">'+esc(why)+'</p>';
+  const empty='<p class="small muted">'+esc(why)+(NATIVE?' Email codes still work in the iPhone app.':'')+'</p>';
+  const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):empty;
   if(land)land.innerHTML=html;
   if(acct)acct.innerHTML=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):'';
   document.querySelectorAll('[data-oauth]').forEach(btn=>{btn.onclick=()=>startOauth(btn.dataset.oauth)});
@@ -736,8 +854,26 @@ function getSupabase(){
   const lib=supabaseLib();
   if(!lib||!AUTH_CFG||!AUTH_CFG.enabled)return null;
   // Own the PKCE exchange ourselves — detectSessionInUrl would consume the code first.
-  SB=lib.createClient(AUTH_CFG.url,AUTH_CFG.anonKey,{auth:{detectSessionInUrl:false,persistSession:true,flowType:'pkce'}});
+  // localStorage keeps the PKCE verifier across Capacitor Browser (SFSafariViewController) round-trips.
+  SB=lib.createClient(AUTH_CFG.url,AUTH_CFG.anonKey,{auth:{detectSessionInUrl:false,persistSession:true,flowType:'pkce',storage:window.localStorage}});
   return SB;
+}
+function oauthRedirectTo(){
+  if(NATIVE){
+    const o=hostedOrigin();
+    if(!o)throw new Error('Rebuild the iPhone app with LANDSCAPE_API set to your hosted site so OAuth can return to Landscape.');
+    return o+'/api/auth-native-callback';
+  }
+  return location.origin+location.pathname.replace(/\/?$/,'/')+'?auth=callback';
+}
+function parseAuthCallback(url){
+  let u;try{u=new URL(url,location.href)}catch(_){return {error:'Invalid sign-in return link'}}
+  const q=u.searchParams;
+  const hash=u.hash?new URLSearchParams(u.hash.replace(/^#/,'')):new URLSearchParams();
+  const err=q.get('error')||hash.get('error');
+  const desc=q.get('error_description')||hash.get('error_description')||q.get('error_code')||hash.get('error_code');
+  if(err)return {error:desc||err,error_code:err};
+  return {code:q.get('code')||hash.get('code'),access_token:hash.get('access_token')||q.get('access_token'),refresh_token:hash.get('refresh_token')||q.get('refresh_token')};
 }
 async function finishOauthSession(accessToken){
   const j=await api({action:'login_oauth',access_token:accessToken});
@@ -747,57 +883,88 @@ async function finishOauthSession(accessToken){
   resumeJob();
   go('search');
 }
-async function startOauth(provider){
-  if(NATIVE){toast('Use email sign-in in the iPhone app for now');return}
-  if(!hostedOk()){toast('OAuth needs the hosted app');return}
-  if(!AUTH_CFG||!AUTH_CFG.enabled){toast((AUTH_CFG&&AUTH_CFG.why)||'Enable the provider in Supabase Auth (Authentication → Providers) and ensure SUPABASE_URL + SUPABASE_ANON_KEY are set');return}
+async function completeOauthFromUrl(url,opts){
+  const parsed=parseAuthCallback(url);
+  if(parsed.error)throw Object.assign(new Error(parsed.error),{error_code:parsed.error_code});
+  if(!AUTH_CFG||!AUTH_CFG.enabled)throw new Error((AUTH_CFG&&AUTH_CFG.why)||'OAuth callback received, but Supabase Auth is not configured on the server.');
   const client=getSupabase();
-  if(!client){toast('Supabase client failed to load — refresh and try again');return}
-  const redirectTo=location.origin+location.pathname.replace(/\/?$/,'/')+'?auth=callback';
-  const {error}=await client.auth.signInWithOAuth({provider,options:{redirectTo,skipBrowserRedirect:false}});
-  if(error)toast(error.message||'OAuth could not start');
+  if(!client)throw new Error('Supabase client failed to load — refresh and try again.');
+  // Prefer PKCE code exchange — the verifier lives on this device from startOauth.
+  if(parsed.code){
+    const {data,error}=await client.auth.exchangeCodeForSession(parsed.code);
+    if(error)throw error;
+    if(!(data&&data.session&&data.session.access_token))throw new Error('No OAuth session after code exchange');
+    await finishOauthSession(data.session.access_token);
+    return;
+  }
+  // Deep links / Capactor returns must not accept a raw access_token (no PKCE proof).
+  // Same-document web redirects may still carry a hash token from an older implicit flow.
+  if(parsed.access_token&&opts&&opts.allowImplicit&&!NATIVE){
+    if(parsed.refresh_token){
+      const {data,error}=await client.auth.setSession({access_token:parsed.access_token,refresh_token:parsed.refresh_token});
+      if(error)throw error;
+      const tok=(data&&data.session&&data.session.access_token)||parsed.access_token;
+      await finishOauthSession(tok);
+    }else await finishOauthSession(parsed.access_token);
+    return;
+  }
+  if(parsed.access_token)throw new Error('That sign-in link is not secure on this device. Start Google / GitHub / Apple again from Landscape.');
+  throw new Error('OAuth callback missing authorization code');
+}
+async function startOauth(provider){
+  try{
+    if(!hostedOk()){toast('OAuth needs the hosted app');return}
+    if(!AUTH_CFG||!AUTH_CFG.configured){toast(authErrorMessage(AUTH_CFG&&AUTH_CFG.why,'provider_off'));return}
+    if(!AUTH_CFG.enabled||!(AUTH_CFG.providers||[]).length){toast(authErrorMessage(AUTH_CFG.why,'provider_off'));return}
+    if(!(AUTH_CFG.providers||[]).includes(provider)){toast((OAUTH_LABEL[provider]||provider)+' is not enabled. Turn it on in Supabase → Authentication → Providers.');return}
+    const client=getSupabase();
+    if(!client){toast('Supabase client failed to load — refresh and try again');return}
+    const redirectTo=oauthRedirectTo();
+    const {data,error}=await client.auth.signInWithOAuth({provider,options:{redirectTo,skipBrowserRedirect:!!NATIVE}});
+    if(error){toast(authErrorMessage(error));return}
+    if(NATIVE){
+      if(!(data&&data.url)){toast('OAuth could not start — no authorize URL from Supabase');return}
+      const B=CAP('Browser');
+      if(!B){toast('In-app browser missing. Rebuild the iPhone app with @capacitor/browser installed.');return}
+      await B.open({url:data.url,presentationStyle:'popover'});
+      toast('Finish signing in in the browser window…');
+    }
+  }catch(e){toast(authErrorMessage(e))}
 }
 async function handleOauthReturn(){
   const q=new URLSearchParams(location.search);
   const code=q.get('code');
-  const isCb=q.get('auth')==='callback'||!!code||/#access_token=/.test(location.hash);
+  const err=q.get('error');
+  const isCb=q.get('auth')==='callback'||!!code||!!err||/#access_token=/.test(location.hash)||/#error=/.test(location.hash);
   if(!isCb)return false;
-  if(NATIVE){toast('OAuth callbacks are not wired in the iPhone app yet — use email sign-in');history.replaceState(null,'',location.pathname);return true}
-  if(!AUTH_CFG||!AUTH_CFG.enabled){toast('OAuth callback received, but Supabase Auth is not configured on the server');return true}
-  const client=getSupabase();
-  if(!client){toast('Supabase client failed to load');return true}
-  try{
-    if(code){
-      const {data,error}=await client.auth.exchangeCodeForSession(code);
-      if(error)throw error;
-      if(!(data&&data.session&&data.session.access_token))throw new Error('No OAuth session after code exchange');
-      await finishOauthSession(data.session.access_token);
-    }else if(/#access_token=/.test(location.hash)){
-      const hash=new URLSearchParams(location.hash.replace(/^#/,''));
-      const access=hash.get('access_token');
-      if(!access)throw new Error('No access token in OAuth redirect');
-      await finishOauthSession(access);
-    }else{
-      throw new Error('OAuth callback missing authorization code');
-    }
-  }catch(e){toast(e.message||'OAuth sign-in failed')}
-  history.replaceState(null,'',location.pathname);
+  try{await completeOauthFromUrl(location.href,{allowImplicit:true})}
+  catch(e){toast(authErrorMessage(e))}
+  history.replaceState(null,'',location.pathname+(location.search.replace(/[?&](auth|code|error|error_description|error_code)=[^&]*/g,'').replace(/^&/,'?').replace(/\?$/,'')));
   return true;
 }
-async function initAuth(){if(!hostedOk()){const out=$('#acctCard')&&$('#acctCard').querySelector('#acctOut');if(out)out.innerHTML='<p class="small muted">Accounts are available on the hosted app.</p>';const land=$('#landHint');if(land)land.textContent='Accounts are available on the hosted app.';return}
- try{AUTH_CFG=await api({action:'auth_config'})}catch(_){AUTH_CFG={enabled:false,providers:[]}}
+async function initAuth(){if(!hostedOk()){const out=$('#acctCard')&&$('#acctCard').querySelector('#acctOut');if(out)out.innerHTML='<p class="small muted">Accounts are available on the hosted app.</p>';const land=$('#landHint');if(land)land.textContent='Accounts are available on the hosted app.';syncPaidGates();return}
+ try{AUTH_CFG=await api({action:'auth_config'})}catch(_){AUTH_CFG={enabled:false,configured:false,providers:[],why:'Could not load auth settings from the server.'}}
  paintOauthButtons();
  await handleOauthReturn();
  renderAcct();loadPricing();setTimeout(resumeJob,500);
  const q0=new URLSearchParams(location.search);if(SESSION&&document.body.classList.contains('landing-on'))go(q0.get('paid')||q0.get('canceled')?'data':'search');
- const q=new URLSearchParams(location.search);if(q.get('paid')){const sid=q.get('session_id'),nat=q.get('native');history.replaceState(null,'',location.pathname);confirmPaid(sid);if(nat){const b=document.createElement('div');b.className='card';b.style.cssText='position:fixed;left:1rem;right:1rem;bottom:5rem;z-index:50;text-align:center';b.innerHTML='<p><b>Payment received.</b></p><a class="btn" href="landscape://paid'+(sid?'?session_id='+encodeURIComponent(sid):'')+'">Back to the Landscape app</a>';document.body.appendChild(b)}}
+ const q=new URLSearchParams(location.search);if(q.get('paid')){const sid=q.get('session_id'),nat=q.get('native');history.replaceState(null,'',location.pathname);if(!SESSION){toast('Payment received — sign in to see your credits');promptSignIn()}else confirmPaid(sid);if(nat){const b=document.createElement('div');b.className='card';b.style.cssText='position:fixed;left:1rem;right:1rem;bottom:5rem;z-index:50;text-align:center';b.innerHTML='<p><b>Payment received.</b></p><a class="btn" href="landscape://paid'+(sid?'?session_id='+encodeURIComponent(sid):'')+'">Back to the Landscape app</a>';document.body.appendChild(b)}}
  else if(q.get('canceled')){history.replaceState(null,'',location.pathname);toast('Checkout cancelled — nothing was charged')}
  if(NATIVE&&CAP('App')){CAP('App').addListener('appUrlOpen',e=>handleAppUrl(e&&e.url));CAP('App').getLaunchUrl&&CAP('App').getLaunchUrl().then(r=>r&&r.url&&handleAppUrl(r.url)).catch(()=>{})}}
 // The payment is confirmed with Stripe directly, so credits show up at once; a slow bank transfer is retried for a while.
-async function confirmPaid(sid,tries){tries=tries||0;if(!SESSION){toast('Payment received — sign in to see your credits');return}
+async function confirmPaid(sid,tries){tries=tries||0;if(!SESSION){toast('Payment received — sign in to see your credits');promptSignIn();return}
  try{const j=sid?await api({action:'checkout_confirm',session_id:sid}):{pending:true};if(j&&j.ok){toast('Payment received — your credits are ready');renderAcct();return}}catch(e){if(tries===0)$('#acctStatus').textContent=e.message}
  if(tries===0)toast('Payment received — credits will show in a moment');if(tries<6)setTimeout(()=>confirmPaid(sid,tries+1),4000);else renderAcct()}
-function handleAppUrl(url){if(url&&/paid/.test(url)){const m=/session_id=([^&#]+)/.exec(url);if(m){confirmPaid(decodeURIComponent(m[1]));return}toast('Payment received — credits will show in a moment');setTimeout(renderAcct,2000);setTimeout(renderAcct,8000)}}
+async function handleAppUrl(url){
+  if(!url)return;
+  const isAuth=/auth\/callback|auth-native-callback|auth=callback/.test(url)||/[?&#]code=/.test(url)||/[?&#]error=/.test(url);
+  if(isAuth){
+    try{const B=CAP('Browser');if(B)await B.close().catch(()=>{})}catch(_){}
+    try{await completeOauthFromUrl(url)}catch(e){toast(authErrorMessage(e))}
+    return;
+  }
+  if(/paid/.test(url)){const m=/session_id=([^&#]+)/.exec(url);if(m){confirmPaid(decodeURIComponent(m[1]));return}toast('Payment received — credits will show in a moment');setTimeout(renderAcct,2000);setTimeout(renderAcct,8000)}
+}
 let PRICING=null,ME=null;
 async function loadPricing(){try{PRICING=await api({action:'plans'});renderPricing()}catch(_){}}
 function showPricing(){go('data');setTimeout(()=>{const el=$('#pricing');if(el)el.scrollIntoView({behavior:'smooth',block:'start'})},60)}
@@ -811,29 +978,29 @@ function renderPricing(){const P=PRICING;if(!P||!P.editions)return;const $d=n=>'
  const lp=$('#landPricing');if(lp){$('#landPacks').innerHTML=packs.replace(/btn ghost buy/g,'btn buy');$('#landTiers').innerHTML=tiers;lp.style.display=''}
  document.querySelectorAll('.buy').forEach(b=>b.onclick=()=>buy(b.dataset.sku))}
 async function openExternal(url){const B=CAP('Browser');if(NATIVE&&B){await B.open({url,presentationStyle:'popover'})}else location.href=url}
-async function renderAcct(){const inn=$('#acctIn'),out=$('#acctOut');syncSignInChrome();if(!SESSION){ME=null;inn.style.display='none';out.style.display='';cpill('Sign in to see credits','');$('#usageCard').style.display='none';renderPricing();return}
+async function renderAcct(){const inn=$('#acctIn'),out=$('#acctOut');syncSignInChrome();syncPaidGates();if(!SESSION){ME=null;inn.style.display='none';out.style.display='';cpill('Sign in to see credits','');$('#usageCard').style.display='none';renderPricing();return}
  inn.style.display='';out.style.display='none';$('#acct-who').textContent=SESSION.email;
  try{const me=await api({action:'me'});ME=me;$('#acct-plan').textContent=me.owner?'Owner':me.plan==='free'?'Free — pay per search':me.plan_label;$('#acct-credits').textContent=me.owner?'Unlimited':me.credits;const pb=$('#acctPortal');pb.style.display=me.has_customer?'':'none';pb.textContent=me.has_subscription?'Manage subscription':'Receipts';
   const day=d=>new Date(d).toLocaleDateString('en-US',{month:'long',day:'numeric'});$('#acct-note').textContent=me.owner?'':me.payment_due?'Your last payment did not go through — open Manage subscription to update your card.':me.cancel_at?'Your edition ends on '+day(me.cancel_at)+'. Credits you bought as one-time searches stay.':me.has_subscription&&me.renews_at?'Renews '+day(me.renews_at)+(me.purchased?' · '+me.purchased+' of your credits are from one-time searches and never expire':''):'';
   cpill((me.owner?'Unlimited':me.credits)+' credits',me.credits>0||me.owner?'ok':'warn');renderPricing();if(me.owner){$('#usageCard').style.display='';loadUsage()}}
- catch(e){if(/sign in/i.test(e.message)){setSession(null);renderAcct();toast('Your session ended — sign in again')}else $('#acctStatus').textContent=e.message}}
+ catch(e){if(/sign in/i.test(e.message)){setSession(null);renderAcct();toast('Your session ended — sign in again');promptSignIn()}else $('#acctStatus').textContent=e.message}}
 function cpill(t,tone){const e=$('#creditPill');e.textContent=t;e.style.background=tone==='ok'?'#d9f2e1':tone==='warn'?'#fff0c2':'var(--line,#eee)'}
 async function sendLinkFrom(emailEl,hintEl,otpEl,codeEl){const email=(emailEl&&emailEl.value||'').trim();if(!email){toast('Enter your email');return}const btn=$('#acctSend');const landBtn=$('#landSend');if(btn)btn.disabled=true;if(landBtn)landBtn.disabled=true;
  try{const j=await api({action:'login_start',email});if(otpEl)otpEl.style.display='';if(codeEl)codeEl.focus();
-  const hint=j.dev_code?'Email sending is not set up yet (add RESEND_API_KEY in Vercel). As the owner, your code was filled in for you.':'Code sent to '+email+'. Check spam if it takes more than a minute.';
+  const hint=j.dev_code?'Email sending is not set up yet (add RESEND_API_KEY in Vercel). As the owner, your code was filled in for you.':'Code sent to '+email+'. It works for 10 minutes — check spam if it takes more than a minute.';
   if(j.dev_code&&codeEl)codeEl.value=j.dev_code;
   if(hintEl)hintEl.textContent=hint;
   if($('#acctHint')&&hintEl!==$('#acctHint'))$('#acctHint').textContent=hint;
   if($('#landHint')&&hintEl!==$('#landHint'))$('#landHint').textContent=hint;
-  toast('Check your email')}
- catch(e){toast(e.message)}finally{if(btn)btn.disabled=false;if(landBtn)landBtn.disabled=false}}
+  toast(j.dev_code?'Owner code ready — enter it below':'Check your email for the 6-digit code')}
+ catch(e){toast(authErrorMessage(e))}finally{if(btn)btn.disabled=false;if(landBtn)landBtn.disabled=false}}
 async function sendLink(){return sendLinkFrom($('#acct-email'),$('#acctHint'),$('#otpBox'),$('#acct-code'))}
 async function sendLinkLanding(){return sendLinkFrom($('#land-email'),$('#landHint'),$('#landOtp'),$('#land-code'))}
-async function verifyCodeFrom(emailEl,codeEl){const email=(emailEl&&emailEl.value||'').trim(),code=(codeEl&&codeEl.value||'').trim();if(!code){toast('Enter the code');return}
- try{const j=await api({action:'login_verify',email,code});setSession({token:j.token,email:j.me.email});toast('Signed in');renderAcct();resumeJob();go('search')}catch(e){toast(e.message)}}
+async function verifyCodeFrom(emailEl,codeEl){const email=(emailEl&&emailEl.value||'').trim(),code=(codeEl&&codeEl.value||'').trim();if(!email){toast('Enter the email you used for the code');return}if(!code){toast('Enter the 6-digit code from the email');return}
+ try{const j=await api({action:'login_verify',email,code});setSession({token:j.token,email:j.me.email});toast('Signed in');renderAcct();resumeJob();go('search')}catch(e){toast(authErrorMessage(e,/expir/i.test(String(e&&e.message||''))?'code_expired':undefined))}}
 async function verifyCode(){return verifyCodeFrom($('#acct-email'),$('#acct-code'))}
 async function verifyCodeLanding(){return verifyCodeFrom($('#land-email')||$('#acct-email'),$('#land-code'))}
-async function buy(sku){const st=$('#acctStatus');if(!SESSION){toast('Sign in first — then pick a search or an edition');if(document.body.classList.contains('landing-on')){const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});const le=$('#land-email');if(le)le.focus({preventScroll:true})}else{go('data');$('#acct-email').focus()}return}
+async function buy(sku){const st=$('#acctStatus');if(!requireSession('Sign in first — then pick a search or an edition'))return;
  if(document.body.classList.contains('landing-on'))go('data');
  const ed=PRICING&&PRICING.editions.find(e=>e.sku===sku),switching=ed&&ME&&ME.has_subscription;if(switching&&ME.plan!==sku){const up=ed.rank>((PRICING.editions.find(e=>e.sku===ME.plan)||{}).rank||0);if(!confirm(up?'Upgrade to the '+ed.label+' at $'+ed.price+' a month? Your card is charged now for the new edition, less a credit for the unused part of your current month, and a new month starts today with '+ed.credits+' credits.':'Switch down to the '+ed.label+' at $'+ed.price+' a month? You keep this month\'s credits and the new price starts at your next renewal.'))return}
  try{st.textContent=switching?'Updating your edition…':'Opening checkout…';const j=await api({action:'checkout',sku,native:NATIVE?1:0});if(j.changed){st.textContent=j.message;toast('Edition updated');renderAcct();return}await openExternal(j.url);st.textContent=NATIVE?'Finish paying in the browser, then come back here.':''}catch(e){st.textContent=e.message;toast(e.message)}}
@@ -844,9 +1011,9 @@ function mergeNation(parcels,el){const have=new Map(S.parcels.map(p=>[normA(p.ad
  for(const r of parcels){if(!r.address)continue;const k=normA(r.address)+'|'+normA(r.town);const rec={address:tc(r.address),town:tc(r.town),state:r.state,county:r.county,owner:r.owner,owner_mail:r.owner_mail,absentee:r.absentee,acres:r.acres||0,assessed_total:r.assessed_total||0,assessed_land:r.assessed_land||0,sqft:r.sqft||0,beds:r.beds||0,year_built:r.year_built,year_acquired:r.year_acquired,price_paid:r.price_paid,how_acquired:r.how_acquired,land_use:r.land_use,parcel_number:r.parcel_number,source_url:r.source,is_home:!!r.is_home,enriched:Date.now()};
   if(have.has(k)){Object.assign(have.get(k),rec);m++}else{S.parcels.push(Object.assign({id:uid(),listed:false,ask:0,zoning:'',wetlands:'',utilities:'',road:'',conservation:'no',dom:0,tax:'',notes:'County roll: '+(r.land_use||'')+(r.parcel_number?' · Parcel '+r.parcel_number:'')+(r.notes?' · '+r.notes:''),comp_ppa:0,comp_ppsf:0},rec));n++}}
  return {n,m}}
-async function previewNation(){if(!SESSION){toast('Sign in first (Account & credits below)');$('#acct-email').focus();return}const q=nationParams();if(!q)return;const el=$('#nationStatus');el.textContent='Counting matches (free, about a minute)…';
+async function previewNation(){if(!requireSession('Sign in to preview nationwide counts'))return;const q=nationParams();if(!q)return;const el=$('#nationStatus');el.textContent='Counting matches (free, about a minute)…';
  try{const j=await api(Object.assign({action:'preview'},q));if(j.notice&&!j.count){el.textContent=j.notice;return}el.textContent=(j.count!=null?j.count.toLocaleString()+' parcels match'+(j.basis?' ('+j.basis+')':''):'Count not available for this area')+'. Finding candidates will use '+q.count+' credits and return the first '+q.count+'.'}catch(e){el.textContent=e.message}}
-async function findNation(){if(!SESSION){toast('Sign in first (Account & credits below)');$('#acct-email').focus();return}const q=nationParams();if(!q)return;const el=$('#nationStatus'),btn=$('#findNation');btn.disabled=true;
+async function findNation(){if(!requireSession('Sign in to find nationwide candidates'))return;const q=nationParams();if(!q)return;const el=$('#nationStatus'),btn=$('#findNation');btn.disabled=true;
  try{el.textContent='Starting — '+q.count+' credits reserved…';const st=await api(Object.assign({action:'search_start'},q));localStorage.setItem('ls_job',st.job);await pollNation(st.job,el)}catch(e){el.textContent=e.message;if(/credits/i.test(e.message))showPricing()}finally{btn.disabled=false}}
 async function pollNation(job,el){const t0=Date.now();while(true){const j=await api({action:'search_poll',job});
   if(j.status==='running'){const sec=Math.round((Date.now()-t0)/1000);el.textContent='Reading the county roll… '+sec+'s (usually 1–2 minutes)';await new Promise(r=>setTimeout(r,5000));continue}

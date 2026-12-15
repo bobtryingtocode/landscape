@@ -15,7 +15,10 @@ for assessor cards and checkout, the share sheet, and a return link after checko
    ```
    Xcode opens. Select the **App** target → Signing & Capabilities → pick your Team (your Apple ID works for
    running on your own phone). Plug in your iPhone, choose it at the top, press ▶.
-3. Sign-in uses a 6-digit emailed code, so nothing else to configure for the app.
+3. Sign-in: email codes work with no extra native setup. **OAuth (Google / GitHub / Apple)** also works in the app via the in-app browser + `landscape://` return (registered by `after-add-ios.sh`). In Supabase → Authentication → URL Configuration, allow:
+   - `https://<your-hosted-app>/api/auth-native-callback`
+   - `landscape://auth/callback`
+   Build with `LANDSCAPE_API=https://<your-hosted-app> npm run ios` so the OAuth bridge hits your deployment.
 
 ## Every time the web app changes
 ```
