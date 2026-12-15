@@ -54,7 +54,7 @@ function pricing() {
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -420,6 +420,28 @@ async function claimRegridRecords(user, want) {
   if (!rows.length) return { id: null, allowed: 0 };
   return { id: rows[0].id, allowed: Number(rows[0].allowed) };
 }
+function limitError(kind, lim) {
+  if (kind === 'running') return Object.assign(new Error('You already have a search running — wait for it to finish.'), { status: 429 });
+  if (kind === 'lookup') return Object.assign(new Error(`Daily limit reached: ${lim.lookups_per_day} owner lookups a day on your plan.`), { status: 429 });
+  return Object.assign(new Error(`Daily limit reached: ${lim.searches_per_day} searches a day on your plan. It resets at midnight UTC.`), { status: 429 });
+}
+async function beginNationwideSearch(user, reserved, ref) {
+  const lim = limitsOf(user);
+  await ensureSchema();
+  const rows = await sql().query('select search_id, usage_id, blocked from begin_nationwide_search($1, $2, $3, $4, $5, $6)', [user.id, lim.searches_per_day, reserved, ref, vercelEnv(), startOfDay()]);
+  const row = rows[0] || {};
+  if (row.blocked === 'running') throw limitError('running');
+  if (row.blocked || !row.search_id) throw limitError('search', lim);
+  return { searchId: row.search_id, usageId: row.usage_id };
+}
+async function beginLookup(user) {
+  const lim = limitsOf(user);
+  await ensureSchema();
+  const rows = await sql().query('select usage_id, blocked from begin_lookup($1, $2, $3, $4)', [user.id, lim.lookups_per_day, vercelEnv(), startOfDay()]);
+  const row = rows[0] || {};
+  if (row.blocked || !row.usage_id) throw limitError('lookup', lim);
+  return { usageId: row.usage_id };
+}
 const startOfMonth = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(); };
 const startOfDay = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString(); };
 async function usageSummary() {
@@ -431,7 +453,8 @@ async function usageSummary() {
   return { env: vercelEnv(), enabled: nationwideEnabled(), budget: b, month: { usd: m.usd, calls: m.n }, today: { usd: d.usd, calls: d.n }, ai_month: { usd: ai.usd, calls: ai.n }, running: running[0].n, by_kind: byKind, top_users: topUsers, limits: LIMITS, cost: COST };
 }
 // Throws a friendly error when a call must not go ahead. `estimate` is the worst-case dollars this call can cost.
-async function guard(user, kind, estimate) {
+async function guard(user, kind, estimate, opts) {
+  const hold = opts && opts.hold;
   const en = nationwideEnabled();
   if (!en.ok) throw Object.assign(new Error(isOwner(user.email) ? en.why : 'Nationwide search is not available right now.'), { status: 503 });
   const b = budgets();
@@ -439,7 +462,7 @@ async function guard(user, kind, estimate) {
   if (b.monthly > 0 && m.usd + estimate > b.monthly) { await alertBudget('monthly', m.usd, b.monthly).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Monthly data budget reached ($${m.usd.toFixed(2)} of $${b.monthly}). Raise APIFY_MONTHLY_BUDGET_USD to continue.` : 'The records service has reached its monthly limit. Please try again after the 1st, or contact support.'), { status: 503 }); }
   if (b.daily > 0 && d.usd + estimate > b.daily) { await alertBudget('daily', d.usd, b.daily).catch(() => {}); throw Object.assign(new Error(isOwner(user.email) ? `Daily data budget reached ($${d.usd.toFixed(2)} of $${b.daily}).` : 'The records service has reached its daily limit. Please try again tomorrow.'), { status: 503 }); }
   const lim = limitsOf(user);
-  if (kind === 'search') {
+  if (!hold && kind === 'search') {
     const running = await q`select count(*)::int as n from searches where user_id = ${user.id} and status in ('running', 'settling') and created_at > now() - interval '30 minutes'`;
     if (running[0].n >= 1) throw Object.assign(new Error('You already have a search running — wait for it to finish.'), { status: 429 });
     const today = await q`select count(*)::int as n from usage_events where user_id = ${user.id} and kind = 'search' and created_at >= ${startOfDay()}::timestamptz`;
@@ -449,7 +472,7 @@ async function guard(user, kind, estimate) {
     const hr = await q`select count(*)::int as n from usage_events where user_id = ${user.id} and kind = 'preview' and created_at > now() - interval '1 hour'`;
     if (hr[0].n >= lim.previews_per_hour) throw Object.assign(new Error(`Too many previews this hour (${lim.previews_per_hour} max on your plan).`), { status: 429 });
   }
-  if (kind === 'lookup') {
+  if (!hold && kind === 'lookup') {
     const today = await q`select count(*)::int as n from usage_events where user_id = ${user.id} and kind = 'lookup' and created_at >= ${startOfDay()}::timestamptz`;
     if (today[0].n >= lim.lookups_per_day) throw Object.assign(new Error(`Daily limit reached: ${lim.lookups_per_day} owner lookups a day on your plan.`), { status: 429 });
   }
@@ -930,4 +953,4 @@ async function readListingBody(r, signal) {
   return buf;
 }
 
-module.exports = { PLANS, BUNDLED_CREDITS, PRICE_ENV, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, regridBudget, regridRecordLimit, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, regridSpend, regridRecordsUsed, claimRegridRecords, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };
+module.exports = { PLANS, BUNDLED_CREDITS, PRICE_ENV, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, regridBudget, regridRecordLimit, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, regridSpend, regridRecordsUsed, claimRegridRecords, beginNationwideSearch, beginLookup, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };

@@ -295,6 +295,48 @@ begin
   return query select new_id, take;
 end $$;
 
+-- Take the daily search slot and the in-flight lock before any provider call.
+-- Two requests for the same account cannot both pass.
+create or replace function begin_nationwide_search(p_user uuid, p_cap integer, p_reserved integer, p_ref text, p_env text, p_since timestamptz)
+returns table (search_id bigint, usage_id bigint, blocked text) language plpgsql set search_path = public as $$
+declare running integer; today_n integer; sid bigint; uid bigint;
+begin
+  perform pg_advisory_xact_lock(hashtext('nation:' || p_user::text));
+  select count(*)::int into running from searches
+    where user_id = p_user and status in ('running', 'settling') and created_at > now() - interval '30 minutes';
+  if running >= 1 then
+    return query select null::bigint, null::bigint, 'running'::text;
+    return;
+  end if;
+  select count(*)::int into today_n from usage_events
+    where user_id = p_user and kind = 'search' and created_at >= p_since;
+  if today_n >= p_cap then
+    return query select null::bigint, null::bigint, 'daily'::text;
+    return;
+  end if;
+  insert into usage_events (user_id, kind, records, cost_usd, env)
+    values (p_user, 'search', 0, 0, p_env) returning id into uid;
+  insert into searches (user_id, kind, status, reserved, ref)
+    values (p_user, 'regrid', 'running', p_reserved, p_ref) returning id into sid;
+  return query select sid, uid, null::text;
+end $$;
+
+create or replace function begin_lookup(p_user uuid, p_cap integer, p_env text, p_since timestamptz)
+returns table (usage_id bigint, blocked text) language plpgsql set search_path = public as $$
+declare today_n integer; uid bigint;
+begin
+  perform pg_advisory_xact_lock(hashtext('nation:' || p_user::text));
+  select count(*)::int into today_n from usage_events
+    where user_id = p_user and kind = 'lookup' and created_at >= p_since;
+  if today_n >= p_cap then
+    return query select null::bigint, 'daily'::text;
+    return;
+  end if;
+  insert into usage_events (user_id, kind, records, cost_usd, env)
+    values (p_user, 'lookup', 0, 0, p_env) returning id into uid;
+  return query select uid, null::text;
+end $$;
+
 -- Renamed plans (before v6: starter / pro / max), and credits held before v6 by accounts with no plan were all bought.
 update profiles set plan = case plan when 'starter' then 'agent' when 'pro' then 'broker' when 'max' then 'investor' else plan end where plan in ('starter', 'pro', 'max');
 update profiles set purchased = credits where plan = 'free' and purchased <> credits;
