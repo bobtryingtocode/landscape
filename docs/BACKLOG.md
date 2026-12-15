@@ -15,6 +15,9 @@ Customer questions and email replies go to `rwish@datarevvy.com` (`SUPPORT_EMAIL
 
 This cycle will not spend money, create live prices, or turn nationwide on. `REGRID_API_KEY` is set in Vercel as a sandbox trial (2,000 records, limited counties, expires 14 January 2027). `REGRID_RECORD_LIMIT` defaults to 2000. Add `REGRID_USD_PER_RECORD` when you know the contract rate, and the five `STRIPE_PRICE_*` test Price ids before checkout can charge. Stripe stays in test mode.
 
+### B5. On-market listing feed — blocked
+See `docs/DECISIONS.md` D9. Do not sign a listing contract, create an account, or scrape a portal until the owner picks one.
+
 ### B4. Legal copy — blocked
 Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app.
 
@@ -88,6 +91,9 @@ Pricing is already on the landing screen, and the sample set is labeled made-up.
 No uptime check beyond `/api/health`. No log of exports. No tested restore. Each release should say how to roll back the Vercel deployment. Add these before calling the product launch-ready.
 
 ## Done
+
+### Free public map layers — done, this change
+FEMA flood, USGS elevation, and a generic open ArcGIS parcel lookup. Off with `GIS_LAYERS=false`. Missing sources say so. Listing portals are refused.
 
 ### Prices match the approved table — done, cycle 3
 Monthly plans are $20 / $40 / $60. Packs are $5 / 20 and $10 / 40. The $25 / $50 / $75 plans and the $25 / 100 pack are gone. Checkout reads test-mode Price ids from the environment and will not create a live price. Bundled credit counts are proposed in `docs/DECISIONS.md` D7 and live in `BUNDLED_CREDITS`.

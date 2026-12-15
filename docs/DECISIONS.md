@@ -4,6 +4,24 @@ The owner decides these. Engineering will not guess, spend money, change prices,
 
 ## Open
 
+### D9. A licensed feed for on-market listings
+**Status:** open. Needs the owner. Nothing was signed, and no card was charged. Regrid stays the parcel source.
+
+Landscape can see owners and assessments. It cannot see whether a parcel is listed, or the asking price, except when you paste a page whose terms allow it. Zillow, Realtor.com, Redfin, Trulia, and Homes.com are refused. Their terms do not allow us to read them. That question is yours if you want a lawyer to look at it. These prices were read from the vendors' own pages on 15 December 2026.
+
+| Option | What you would get | Published price | Free start |
+|---|---|---|---|
+| RentCast | Sale and rental listings in all 50 states: status, asking price or rent, days on market, MLS number when they have it. They say the data is not taken straight from the MLS. They claim about 96% of residential listings and thinner coverage for large land. | Developer $0 for 50 requests a month, then $0.20 each. Foundation $74 for 1,000, then $0.06. Growth $199 for 5,000, then $0.03. Scale $449 for 25,000, then $0.015. They bill overages unless we stop the calls ourselves. | Yes. 50 requests a month. |
+| Datafiniti | Property records you can filter by listing status. Residential and commercial. | $119 for 1,000 records a month, $349 for 10,000, $899 for 100,000, $3,999 for 1,000,000. API access is included. | A two-week trial with 1,000 records. |
+| ATTOM | Assessments, ownership, basic sales. The public Basic plan does not list an MLS feed. AVM and expanded history are the premium quote. Estated is now ATTOM and has no current public price. | Basic starts at $500 a month. Premium is a quote. A 30-day trial exists. | Trial only. No lasting free tier on the pricing page. |
+| BatchData | Parcel-style property records, plus a listing add-on (status, history, agent, days on market, for-sale-by-owner). | Property data starts at $1,000 a month for 100,000 records, then $2,500, $5,000, and $10,000. The listing add-on is $600 a month on top. | No free tier on the pricing page. |
+| Realtor / MLS through RESO Web API or IDX | The actual MLS listing, one market at a time. Usually needs a brokerage or a vendor agreement. Bridge Interactive is Zillow Group's path and is free only if an MLS approves you. The MLS can still charge. | There is no national price. Published board examples, added up by Constellation Data Labs in October 2026, put one vendor plus one brokerage plus one IDX feed at about $480 to about $4,896 for the first year, depending on the board. Confirm any board with that board. | Sometimes an agent's own IDX display is free. A product that serves many customers is the expensive row. |
+| Regrid listing add-on | Regrid's plans page sells parcels, tiles, and enterprise extras (ownership, zoning, footprints). It does not sell a listing feed. | Standard $375 a month or Premium $500 a month after the trial, for parcels. Enterprise extras are a quote. | The sandbox trial you already have. It is not a listing feed. |
+
+**Recommendation:** Stay on Regrid for parcels. For listings, approve a RentCast Developer key and a hard stop at 50 requests a month, with overages left off. That is the only nationwide listing option with a published $0 tier and no MLS membership. If those 50 calls are not enough, the next published step is Foundation at $74 a month. Try Datafiniti's two-week trial only if RentCast is thin on land. Do not buy ATTOM or BatchData for listings until Regrid's parcel records are not enough; those bills start at $500 and $1,000 and mostly repeat assessor fields. RESO or IDX is the path if you have a brokerage relationship and want true MLS data in named markets. It is not one switch for the whole country.
+
+**If you do nothing:** off-market owner records stay as they are. On-market status stays blank unless someone pastes an allowed page.
+
 ### D1. Turn on production services, or stay dark
 **Status:** open. Needs the owner.
 

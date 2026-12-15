@@ -7,6 +7,8 @@ const crypto = require('crypto');
 const L = require('./_lib');
 const rate = require('./rate-limit');
 const parcelsApi = require('./providers/parcels');
+const layersApi = require('./providers/public-layers');
+const dns = require('dns');
 
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' };
 const streetCache = new Map();
@@ -63,10 +65,8 @@ async function parcel(town, st, pid) {
 }
 function splitAddr(a) { const m = a.trim().toUpperCase().match(/^(\d+[A-Z]?)\s+(.+)$/); return m ? { num: m[1], street: m[2] } : { num: '', street: a.trim().toUpperCase() }; }
 
-// ---------------- Generic listing-page scraper (replaces Zillow) ----------------
-// Reads any public listings page (LandWatch, Realtor.com, Redfin, a brokerage site…) and pulls out
-// address + asking price pairs. Most listing sites embed schema.org JSON-LD, which is the reliable path;
-// a text pattern pass catches the rest.
+// Reads a public page the user pastes and pulls address + asking price pairs from schema.org.
+// Zillow, Realtor.com, Redfin, and the other large listing portals are refused: their terms do not allow this.
 function parseListings(html, pageUrl) {
   const out = [], seen = new Set();
   const add = l => { if (!l.address) return; const k = norm(l.address); if (seen.has(k)) return; seen.add(k); out.push(l); };
@@ -105,7 +105,20 @@ function parseListings(html, pageUrl) {
   }
   return out;
 }
+async function publicJson(url) {
+  const u = await L.assertPublicHttpUrl(url, (host, opts) => dns.promises.lookup(host, Object.assign({ all: true }, opts || {})));
+  const r = await L.pinnedGet(u, u.pin, { headers: { Accept: 'application/json' }, timeoutMs: 12000 });
+  const text = Buffer.from(await r.arrayBuffer()).toString('utf8');
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch (_) { body = null; }
+  return { ok: r.status >= 200 && r.status < 300 && !!body, status: r.status, json: async () => body };
+}
 async function listings(url) {
+  if (layersApi.blockedListingHost(url)) {
+    const e = new Error('That site’s terms do not allow Landscape to read its listings. A licensed listing feed is a separate decision. Paste a page from a site that publishes its own listings.');
+    e.status = 400;
+    throw e;
+  }
   const page = await L.fetchPublicPage(url);
   const found = parseListings(page.html, page.finalUrl || url);
   if (!found.length) throw new Error('No listings with an address and price were found on that page. Try the page that lists results (not a map view).');
@@ -307,7 +320,7 @@ async function limitPublic(req, action) {
 }
 function tooMany(res, action, hit) {
   const retry = Math.max(1, hit.retry || 60);
-  const name = { street: 'street list', parcel: 'assessor card', lookup: 'address lookup', listings: 'listings page' }[action] || action;
+  const name = { street: 'street list', parcel: 'assessor card', lookup: 'address lookup', listings: 'listings page', layers: 'public map layer' }[action] || action;
   res.setHeader('Retry-After', String(retry));
   res.status(429).json({ error: `Too many ${name} requests from this network. Try again in about ${retry} seconds.` });
 }
@@ -534,6 +547,14 @@ module.exports = async (req, res) => {
       case 'listings': {
         const hit = await limitPublic(req, 'listings'); if (!hit.ok) return tooMany(res, 'listings', hit);
         return res.json({ listings: await listings(b.url) });
+      }
+      case 'place_layers': {
+        const hit = await limitPublic(req, 'layers'); if (!hit.ok) return tooMany(res, 'layers', hit);
+        if (!layersApi.layersEnabled()) return res.json({ available: false, notice: 'Public map layers are turned off.', layers: [] });
+        const out = await layersApi.placeContext({
+          address: b.address, lon: b.lon, lat: b.lat, state: b.state, county: b.county, city: b.city || b.town,
+        }, { fetchImpl: publicJson });
+        return res.json(out);
       }
       // ---- account ----
       case 'auth_config': return res.json(await L.getSupabaseAuthConfig());

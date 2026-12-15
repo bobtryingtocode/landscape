@@ -87,6 +87,7 @@ Import this repo, then add these environment variables and redeploy:
 | `RESEND_API_KEY` | Set automatically when you add Resend; sends the sign-in codes |
 | `MAIL_FROM` | Optional. Sender for sign-in emails once your domain is verified in Resend. Leave unset to use Resend's shared test sender |
 | `SUPPORT_EMAIL` | Optional. Where customer replies and questions go. Default `rwish@datarevvy.com` |
+| `GIS_LAYERS` | Optional. Public flood, elevation, and open-parcel lookups. On unless set to `false` |
 | `APIFY_TOKEN` | Apify API token |
 | `STRIPE_SECRET_KEY` | Stripe secret key (`sk_live_…` or `sk_test_…`) |
 | `STRIPE_WEBHOOK_SECRET` | Recommended. From the webhook you create in step 4 (`whsec_…`) |
