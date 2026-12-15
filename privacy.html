@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy — Landscape</title>
+<meta name="description" content="How Landscape handles Google sign-in and the data it stores.">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#F1F4EF;--ink:#16211C;--muted:#5D6B63;--pine:#2F5A45;--line:rgba(22,33,28,.12)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);background-image:radial-gradient(900px 420px at 8% -8%,rgba(143,184,201,.35),transparent 55%),linear-gradient(165deg,#D9E5DD,#E8EEE8 40%,var(--paper));color:var(--ink);font-family:Figtree,system-ui,sans-serif;font-size:17px;line-height:1.55;min-height:100svh}
+a{color:var(--pine)}
+header,main,footer{width:min(42rem,calc(100% - 2rem));margin:0 auto}
+header{padding:1.4rem 0 .4rem;display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
+.brand{font-family:Fraunces,Georgia,serif;font-size:1.45rem;font-weight:600;color:var(--ink);text-decoration:none}
+nav{font-size:.92rem}
+nav a{margin-left:.9rem;color:var(--muted)}
+h1{font-family:Fraunces,Georgia,serif;font-weight:500;font-size:2rem;letter-spacing:-.02em;margin:1rem 0 .3rem}
+.meta{color:var(--muted);margin:0 0 1.4rem}
+h2{font-size:1.15rem;margin:1.6rem 0 .4rem}
+p,li{margin:0 0 .7rem}
+ul{padding-left:1.15rem}
+footer{padding:1.5rem 0 2.5rem;border-top:1px solid var(--line);margin-top:2rem;color:var(--muted);font-size:.92rem}
+</style>
+</head>
+<body>
+<header>
+ <a class="brand" href="/">Landscape</a>
+ <nav><a href="/terms">Terms</a><a href="/">App</a></nav>
+</header>
+<main>
+ <h1>Privacy policy</h1>
+ <p class="meta">Effective December 15, 2026</p>
+ <p>Landscape is a property-research app. This page describes what we receive when you sign in with Google, what we store, and how to ask us to delete it. We do not sell personal information.</p>
+
+ <h2>Google sign-in</h2>
+ <p>Sign-in with Google is handled by Supabase Auth. The app calls Supabase, and Supabase sends you to Google. We request only the OpenID Connect scopes <strong>openid</strong>, <strong>email</strong>, and <strong>profile</strong>. From Google, that sign-in returns only your name, email address, and profile picture.</p>
+ <p>We use that information to recognize your account and show that you are signed in. We do not use Google user data for advertising, and we do not sell it.</p>
+
+ <h2>What we store</h2>
+ <p>Supabase Auth keeps the Google identity for this app (name, email, profile picture, and the Supabase user id). Landscape’s own database, also on Supabase, stores a narrower account record:</p>
+ <ul>
+  <li>Your email address and the Supabase user id it is linked to.</li>
+  <li>A hashed session token (kept about 90 days) and, if you use an email code instead of Google, a hashed one-time code. We do not store the raw session token or the raw code.</li>
+  <li>Your plan, credit balance, and renewal dates.</li>
+  <li>Stripe customer and subscription ids when you buy a search or an edition. Card numbers stay with Stripe; we do not store them.</li>
+  <li>Nationwide search jobs: the filters you set and the parcel records returned (public assessor data, which can include a property owner’s name and mailing address).</li>
+  <li>A ledger of credit changes and a log of paid lookups (kind, count, and estimated cost) so limits and budgets can be enforced.</li>
+ </ul>
+ <p>Your browser also keeps, on this device only, the session marker, parcels and letters you build, and the name, phone, email, and address you type for outreach. That copy is not uploaded unless you use a feature that sends it (for example a letter polish).</p>
+ <p>We do not copy your Google profile picture into the Landscape account tables.</p>
+
+ <h2>Who else processes data</h2>
+ <p>We share personal information only with processors that run the product, and only as needed for that role:</p>
+ <ul>
+  <li><strong>Google</strong> — sign-in.</li>
+  <li><strong>Supabase</strong> — authentication and the database.</li>
+  <li><strong>Vercel</strong> — hosting the site and API.</li>
+  <li><strong>Stripe</strong> — payments, if you buy credits or an edition.</li>
+  <li><strong>Resend</strong> — the sign-in email, if you use an email code.</li>
+  <li><strong>Apify</strong> — reading public county records for a nationwide search you start.</li>
+  <li><strong>Anthropic</strong> — an optional Claude brief or letter polish you request.</li>
+ </ul>
+ <p>We do not sell personal information, and we do not share it for advertising or with data brokers.</p>
+
+ <h2>Google API Services User Data Policy</h2>
+ <p>Landscape’s use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+ <p>Limited Use, in short: we use Google user data only to provide and secure the sign-in and account features you see in Landscape. We do not transfer it except to provide those features, to secure the service, to comply with law, or as part of a merger with notice. We do not use it for ads. People do not read it except with your consent, for security, to comply with law, or as internal operations on aggregated data that does not identify you.</p>
+
+ <h2>How long we keep it</h2>
+ <p>The account lasts until you ask us to delete it or we close the service. Session tokens expire after about 90 days, sooner if you sign out. Email codes expire after 10 minutes. Search results stay with the account so you can return to them.</p>
+
+ <h2>Deletion and access</h2>
+ <p>Sign out in the app ends that Landscape session on this device. To delete your account and the records tied to it (profile, sessions, codes, credits, and saved searches), or to ask for a copy of what we store, contact us. We will also delete the Supabase Auth user created for this app. Deleting your Landscape account does not delete your Google account.</p>
+
+ <h2>Contact</h2>
+ <p>There is no separate support inbox. Contact the operator on GitHub: <a href="https://github.com/bobtryingtocode">github.com/bobtryingtocode</a>.</p>
+</main>
+<footer>
+ <a href="/terms">Terms of service</a> · <a href="/">Back to Landscape</a>
+</footer>
+</body>
+</html>

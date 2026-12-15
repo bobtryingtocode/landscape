@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { neon } = require('@neondatabase/serverless');
+const { googleSetupHint } = require('../auth-oauth');
 
 // ---------- Pricing: one table drives checkout, the pricing screen, limits and feature gates ----------
 // One-time searches are credit packs (1 credit = 1 parcel record) that never expire.
@@ -178,8 +179,9 @@ async function createSessionForProfile(prof) {
 
 function supabaseAuthConfig() {
   // Publishable/anon key only — never read or return service_role / secret keys here (they would reach the browser via auth_config).
+  // Prefer the publishable key when both are set; the legacy anon JWT is the fallback.
   const url = env('SUPABASE_URL').replace(/\/$/, '');
-  const anonKey = env('SUPABASE_ANON_KEY') || env('SUPABASE_PUBLISHABLE_KEY');
+  const anonKey = env('SUPABASE_PUBLISHABLE_KEY') || env('SUPABASE_ANON_KEY');
   const providers = (env('SUPABASE_AUTH_PROVIDERS') || 'google,github,apple')
     .split(/[,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
   const configured = !!(url && anonKey);
@@ -198,7 +200,7 @@ async function getSupabaseAuthConfig() {
       anonKey: null,
       providers: [],
       live_providers: [],
-      why: 'SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) not set.',
+      why: 'SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY (or SUPABASE_ANON_KEY) not set.',
     };
   }
   let live = [];
@@ -227,7 +229,7 @@ async function getSupabaseAuthConfig() {
       ? undefined
       : (settingsError
         ? `Could not read Auth settings: ${settingsError}`
-        : `No OAuth providers enabled in Supabase Auth. In project ${(() => { try { return new URL(base.url).hostname.split('.')[0]; } catch (_) { return ''; } })()}, open Authentication → Sign In / Providers, enable Google (and/or GitHub, Apple) with each provider’s client id/secret, set Site URL + Redirect URLs to your app origin, and ensure each console allows https://…supabase.co/auth/v1/callback.`),
+        : googleSetupHint({ supabaseUrl: base.url, appUrl: env('APP_URL') || undefined })),
   };
 }
 
