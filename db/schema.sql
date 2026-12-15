@@ -5,7 +5,7 @@
 create table if not exists profiles (
   user_id uuid primary key default gen_random_uuid(),
   email text not null unique,
-  plan text not null default 'free',            -- free | starter | pro | max
+  plan text not null default 'free',            -- free | agent | broker | investor
   credits integer not null default 0,           -- 1 credit = 1 parcel record with owner data
   stripe_customer_id text,
   stripe_subscription_id text,
@@ -31,6 +31,18 @@ begin
     $m$;
   end if;
 end $$;
+-- v6: bought credits (one-time searches) are tracked apart from the monthly allowance so a renewal never wipes them;
+-- subscription state mirrors Stripe.
+--   purchased     the part of credits that never expires (one-time searches)
+--   cancel_at     set when the customer has cancelled at period end
+--   sub_status    Stripe subscription status (active, past_due, ...)
+--   synced_at     last time the subscription was read from Stripe
+alter table profiles add column if not exists purchased integer not null default 0;
+alter table profiles add column if not exists cancel_at timestamptz;
+alter table profiles add column if not exists sub_status text;
+alter table profiles add column if not exists synced_at timestamptz;
+-- Checkouts this account has opened that are not settled yet, so a payment can be credited without a webhook.
+alter table profiles add column if not exists pending_checkouts text[] not null default '{}';
 create index if not exists profiles_sub_idx on profiles (stripe_subscription_id);
 create index if not exists profiles_customer_idx on profiles (stripe_customer_id);
 create unique index if not exists profiles_auth_user_id_idx on profiles (auth_user_id) where auth_user_id is not null;
@@ -67,6 +79,10 @@ create table if not exists credit_ledger (
 );
 -- A Stripe event delivered twice must not credit twice.
 create unique index if not exists credit_ledger_ref_unique on credit_ledger (ref) where ref like 'evt_%';
+-- v6: the same guarantee for a Checkout session (cs_...), a subscription period (sub:...) and a subscription end (end:...).
+create unique index if not exists credit_ledger_ref_billing_unique on credit_ledger (ref) where ref ~ '^(cs_|sub:|end:)';
+-- from_purchased: how much of a spend came out of bought credits, so a refund can put it back.
+alter table credit_ledger add column if not exists from_purchased integer not null default 0;
 
 -- A nationwide search is a background job: credits are reserved at start and settled when it finishes.
 create table if not exists searches (
@@ -107,44 +123,58 @@ create table if not exists usage_events (
 create index if not exists usage_events_created_idx on usage_events (created_at desc);
 create index if not exists usage_events_user_day_idx on usage_events (user_id, kind, created_at desc);
 
--- Spend atomically: fails (ok=false) instead of going negative.
+-- Renamed plans (before v6: starter / pro / max), and credits held before v6 by accounts with no plan were all bought.
+update profiles set plan = case plan when 'starter' then 'agent' when 'pro' then 'broker' when 'max' then 'investor' else plan end where plan in ('starter', 'pro', 'max');
+update profiles set purchased = credits where plan = 'free' and purchased <> credits;
+
+-- Spend atomically: fails (ok=false) instead of going negative. The monthly allowance is used first, bought credits last.
 create or replace function spend_credits(p_user uuid, p_amount integer, p_reason text, p_ref text)
-returns table (ok boolean, credits integer) language plpgsql as $$
-declare cur integer;
+returns table (ok boolean, credits integer) language plpgsql set search_path = public as $$
+declare cur integer; pur integer; took integer;
 begin
-  select p.credits into cur from profiles p where p.user_id = p_user for update;
+  select p.credits, p.purchased into cur, pur from profiles p where p.user_id = p_user for update;
   if cur is null then return query select false, 0; return; end if;
-  if cur < p_amount then return query select false, cur; return; end if;
-  update profiles set credits = profiles.credits - p_amount, updated_at = now() where user_id = p_user;
-  insert into credit_ledger (user_id, delta, reason, ref) values (p_user, -p_amount, p_reason, p_ref);
+  if p_amount < 0 or cur < p_amount then return query select false, cur; return; end if;
+  took := greatest(0, p_amount - greatest(0, cur - pur));
+  update profiles set credits = profiles.credits - p_amount, purchased = greatest(0, profiles.purchased - took), updated_at = now() where user_id = p_user;
+  insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values (p_user, -p_amount, p_reason, p_ref, took);
   return query select true, cur - p_amount;
 end $$;
 
+-- Add credits. A one-time search ('pack:...') adds bought credits; a refund puts back what the spend took, bought part first.
 create or replace function add_credits(p_user uuid, p_amount integer, p_reason text, p_ref text)
-returns table (ok boolean, credits integer) language plpgsql as $$
+returns table (ok boolean, credits integer) language plpgsql set search_path = public as $$
+declare bought integer := 0;
 begin
+  perform 1 from profiles p where p.user_id = p_user for update;
   begin
     insert into credit_ledger (user_id, delta, reason, ref) values (p_user, p_amount, p_reason, p_ref);
   exception when unique_violation then
     return query select false, (select p.credits from profiles p where p.user_id = p_user); return;
   end;
-  update profiles set credits = profiles.credits + p_amount, updated_at = now() where user_id = p_user;
+  if p_reason like 'pack:%' then
+    bought := p_amount;
+  elsif p_reason like 'refund%' then
+    select least(p_amount, coalesce(sum(l.from_purchased), 0))::integer into bought from credit_ledger l where l.user_id = p_user and l.ref = p_ref and l.delta < 0;
+  end if;
+  update profiles set credits = profiles.credits + p_amount, purchased = profiles.purchased + coalesce(bought, 0), updated_at = now() where user_id = p_user;
   return query select true, (select p.credits from profiles p where p.user_id = p_user);
 end $$;
 
--- Monthly reset for subscribers: credits become the plan allowance (no rollover).
+-- Monthly reset for subscribers: the allowance becomes p_amount (no rollover); bought credits are kept on top.
 create or replace function set_credits(p_user uuid, p_amount integer, p_reason text, p_ref text)
-returns table (ok boolean, credits integer) language plpgsql as $$
-declare cur integer;
+returns table (ok boolean, credits integer) language plpgsql set search_path = public as $$
+declare cur integer; pur integer;
 begin
-  select p.credits into cur from profiles p where p.user_id = p_user for update;
+  select p.credits, p.purchased into cur, pur from profiles p where p.user_id = p_user for update;
+  if cur is null then return query select false, 0; return; end if;
   begin
-    insert into credit_ledger (user_id, delta, reason, ref) values (p_user, p_amount - coalesce(cur, 0), p_reason, p_ref);
+    insert into credit_ledger (user_id, delta, reason, ref) values (p_user, p_amount + pur - cur, p_reason, p_ref);
   exception when unique_violation then
     return query select false, cur; return;
   end;
-  update profiles set credits = p_amount, updated_at = now() where user_id = p_user;
-  return query select true, p_amount;
+  update profiles set credits = p_amount + pur, updated_at = now() where user_id = p_user;
+  return query select true, p_amount + pur;
 end $$;
 
 -- Supabase only (the roles below exist there, not on Neon): the public schema is reachable over Supabase's REST API
