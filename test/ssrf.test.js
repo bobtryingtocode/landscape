@@ -89,6 +89,18 @@ test('a listings body that never ends is cut off', async () => {
   }), /too long/i);
 });
 
+test('an IP literal is not sent as a TLS server name, and IPv6 brackets are removed', () => {
+  const v6 = L.listingConnect(new URL('https://[2001:db8::1]/page'));
+  assert.equal(v6.hostname, '2001:db8::1');
+  assert.equal(v6.servername, undefined);
+  const v4 = L.listingConnect(new URL('https://93.184.216.34/page'));
+  assert.equal(v4.hostname, '93.184.216.34');
+  assert.equal(v4.servername, undefined);
+  const name = L.listingConnect(new URL('https://listings.example/page'));
+  assert.equal(name.hostname, 'listings.example');
+  assert.equal(name.servername, 'listings.example');
+});
+
 test('the real request connects to the pinned address', async () => {
   const http = require('node:http');
   const server = http.createServer((req, res) => res.end('pinned-ok'));

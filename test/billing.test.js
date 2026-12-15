@@ -122,7 +122,7 @@ test('billing', async t => {
     const r = await call({ action: 'plans' });
     assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '9');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '10');
   });
 
   await t.test('Google sign-in through Supabase opens a session and only offers providers that are switched on; an unverified or unknown token is refused', async () => {
@@ -411,7 +411,29 @@ test('billing', async t => {
     const idx = await L.q`select 1 as x from pg_indexes where indexname = 'credit_ledger_refund_once'`;
     assert.equal(idx.length, 1);
     const ver = await L.q`select value from meta where key = 'schema_version'`;
-    assert.equal(ver[0].value, '9');
+    assert.equal(ver[0].value, '10');
+  });
+
+  await t.test('a subscriber duplicate refund does not keep the extra bought credits', async () => {
+    const email = 'dup-sub@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`drop index if exists credit_ledger_refund_once`;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values
+      (${u}, 20, 'pack:search20', 'cs_test_dup_sub', 0),
+      (${u}, -10, 'nationwide_search', 'job/sub/1', 10),
+      (${u}, 10, 'refund_short_results', 'job/sub/1', 0),
+      (${u}, 10, 'refund_short_results', 'job/sub/1', 0)`;
+    await L.q`update profiles set plan = 'agent', credits = 30, purchased = 30 where user_id = ${u}`;
+    await L.q`update meta set value = '7' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const rows = await L.q`select count(*)::int as n from credit_ledger where user_id = ${u} and ref = 'job/sub/1' and reason like 'refund%'`;
+    assert.equal(rows[0].n, 1);
+    const prof = (await L.q`select credits, purchased, plan from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.plan, 'agent');
+    assert.equal(prof.credits, 20);
+    assert.equal(prof.purchased, 20);
   });
 
   await t.test('a search that is still settling blocks another search', async () => {

@@ -90,21 +90,30 @@ alter table credit_ledger add column if not exists from_purchased integer not nu
 -- two refunds, keep the first, take the extras back off the balance, then create the index.
 -- Skipping the index would leave schema_version ahead of the constraint.
 do $$
-declare rec record;
+declare rec record; spend_took integer; extra_bought integer;
 begin
+  -- One migration at a time. A second instance waits, then sees the duplicates already gone.
+  perform pg_advisory_xact_lock(hashtext('landscape_refund_dedupe'));
   for rec in
     select user_id, ref,
            (array_agg(id order by id))[1] as keep_id,
-           coalesce(sum(delta), 0) - (array_agg(delta order by id))[1] as extra_delta,
-           coalesce(sum(from_purchased), 0) - (array_agg(from_purchased order by id))[1] as extra_purchased
+           coalesce(sum(delta), 0) - (array_agg(delta order by id))[1] as extra_delta
     from credit_ledger
     where reason like 'refund%' and ref is not null and ref <> ''
     group by user_id, ref
     having count(*) > 1
   loop
+    -- Refund rows did not record from_purchased. Each extra refund restored
+    -- least(its amount, the spend's bought-credit share) onto profiles.purchased.
+    select coalesce(sum(from_purchased), 0)::integer into spend_took
+      from credit_ledger
+      where user_id = rec.user_id and ref = rec.ref and delta < 0;
+    select coalesce(sum(least(delta, spend_took)), 0)::integer into extra_bought
+      from credit_ledger
+      where user_id = rec.user_id and ref = rec.ref and reason like 'refund%' and id <> rec.keep_id;
     update profiles
       set credits = greatest(0, credits - rec.extra_delta),
-          purchased = greatest(0, purchased - rec.extra_purchased),
+          purchased = greatest(0, purchased - extra_bought),
           updated_at = now()
       where user_id = rec.user_id;
     delete from credit_ledger
@@ -175,11 +184,11 @@ end $$;
 -- Add credits. A one-time search ('pack:...') adds bought credits; a refund puts back what the spend took, bought part first.
 create or replace function add_credits(p_user uuid, p_amount integer, p_reason text, p_ref text)
 returns table (ok boolean, credits integer) language plpgsql set search_path = public as $$
-declare bought integer := 0;
+declare bought integer := 0; ledger_id bigint;
 begin
   perform 1 from profiles p where p.user_id = p_user for update;
   begin
-    insert into credit_ledger (user_id, delta, reason, ref) values (p_user, p_amount, p_reason, p_ref);
+    insert into credit_ledger (user_id, delta, reason, ref) values (p_user, p_amount, p_reason, p_ref) returning id into ledger_id;
   exception when unique_violation then
     return query select false, (select p.credits from profiles p where p.user_id = p_user); return;
   end;
@@ -188,6 +197,7 @@ begin
   elsif p_reason like 'refund%' then
     select least(p_amount, coalesce(sum(l.from_purchased), 0))::integer into bought from credit_ledger l where l.user_id = p_user and l.ref = p_ref and l.delta < 0;
   end if;
+  update credit_ledger set from_purchased = coalesce(bought, 0) where id = ledger_id;
   update profiles set credits = profiles.credits + p_amount, purchased = profiles.purchased + coalesce(bought, 0), updated_at = now() where user_id = p_user;
   return query select true, (select p.credits from profiles p where p.user_id = p_user);
 end $$;

@@ -39,7 +39,7 @@ function pricing() {
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -735,22 +735,29 @@ function firstPublicAddress(list) {
   return { address, family: Number(family) === 6 ? 6 : 4 };
 }
 // Connect to the address we already checked. A later DNS answer cannot move the request onto a private network.
+function listingConnect(u) {
+  const host = String(u.hostname || '').replace(/^\[|\]$/g, '');
+  const ip = net.isIP(host);
+  return { hostname: host, servername: ip ? undefined : host };
+}
 function pinnedGet(target, pin, { headers, timeoutMs = 12000, signal } = {}) {
   const u = typeof target === 'string' ? new URL(target) : target;
   const lib = u.protocol === 'https:' ? https : http;
+  const connect = listingConnect(u);
   const tooLong = () => Object.assign(new Error('That listings page took too long to answer.'), { status: 504, name: 'AbortError' });
+  const opts = {
+    protocol: u.protocol,
+    hostname: connect.hostname,
+    port: u.port || (u.protocol === 'https:' ? 443 : 80),
+    path: `${u.pathname}${u.search}`,
+    method: 'GET',
+    headers: Object.assign({ Host: u.host }, headers || {}),
+    lookup: pinnedLookup(pin.address, pin.family),
+    timeout: timeoutMs,
+  };
+  if (connect.servername) opts.servername = connect.servername;
   return new Promise((resolve, reject) => {
-    const req = lib.request({
-      protocol: u.protocol,
-      hostname: u.hostname,
-      servername: u.hostname,
-      port: u.port || (u.protocol === 'https:' ? 443 : 80),
-      path: `${u.pathname}${u.search}`,
-      method: 'GET',
-      headers: Object.assign({ Host: u.host }, headers || {}),
-      lookup: pinnedLookup(pin.address, pin.family),
-      timeout: timeoutMs,
-    }, res => {
+    const req = lib.request(opts, res => {
       const chunks = [];
       let received = 0;
       let failed = false;
@@ -865,4 +872,4 @@ async function readListingBody(r, signal) {
   return buf;
 }
 
-module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup };
+module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };

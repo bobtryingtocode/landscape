@@ -6,7 +6,7 @@ Plain-language notes for the owner. Newest cycle at the top.
 
 **What exists.** A research app for parcels you add yourself or pull in New Hampshire, with deal and sell-likelihood scores, offer ideas, and a letter draft. Sign-in, credits, and Stripe are built. Nationwide records, sign-in email, and Claude are off in production until you set the keys. Stripe is in test mode, not live. The full map of screens and gaps is in `docs/STATE.md`.
 
-**Follow-up on review.** The refund lock is created even if an earlier double refund is already in the ledger (the extra is taken back off the balance). A listings fetch connects to the address it already checked, and a slow page is cut off while the body is still downloading. Two lookups in the same instant get separate refunds. A search that is still finishing counts as in progress. A New Hampshire map pull stores the state on each parcel so owner refresh can run.
+**Follow-up on review.** The refund lock is created even if an earlier double refund is already in the ledger (the extra is taken back off the balance, including bought credits on a paid plan). Two servers applying that cleanup at once cannot both subtract the extra. A listings fetch connects to the address it already checked. An IPv6 address is sent without brackets, and an IP address is not used as a TLS name. A slow page is cut off while the body is still downloading. Two lookups in the same instant get separate refunds. A search that is still finishing counts as in progress. A New Hampshire map pull stores the state on each parcel so owner refresh can run.
 
 **What shipped.** Three safety fixes, no price changes and no new data source.
 
@@ -14,7 +14,7 @@ Plain-language notes for the owner. Newest cycle at the top.
 - If two browsers finish the same nationwide search at once, unused credits come back once, not twice.
 - The owner connections panel shows up in the right place. Parcel text cannot inject HTML. The sample set is clearly made up and no longer hints at family status or "life stage." Leaving the state blank no longer silently means New Hampshire.
 
-**What was tested.** All 35 automated tests passed, including the billing suite against Postgres. `npm run check` syntax-checked the API. The two internal agent projects typechecked. The app was opened in a browser at desktop and phone widths. There is no separate eslint config in this repo.
+**What was tested.** All 43 automated tests passed, including the billing suite against Postgres. `npm run check` syntax-checked the API. The two internal agent projects typechecked. The app was opened in a browser at desktop and phone widths. There is no separate eslint config in this repo.
 
 **What is next.** The highest open item is a rate limit on the public assessor and listings actions. After that, show the credit cost before a nationwide search runs. Neither is possible for a paying customer until the production keys in decision D1 are set.
 
