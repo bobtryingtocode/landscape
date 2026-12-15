@@ -38,7 +38,7 @@ async function storeAll(cache, parcels) {
 const USE_RE = {
   vacant: /vacant|land|lot|acre|agric|farm|forest|timber|pasture/i,
   farm_forest: /agricultur|farm|forest|timber|pasture|grazing|rural/i,
-  single_family: /single family|single-family|sfr|one family/i,
+  single_family: /single family|single-family|sfr|one family|residential/i,
   residential: /residential|single family|condo|multi|duplex|townho/i,
   commercial: /commercial|retail|office|industrial|warehouse/i,
 };
@@ -93,7 +93,9 @@ async function takeSlot(claim, ask) {
 }
 
 async function release(settle, slot, records, cost) {
-  if (slot && slot.id && settle) await settle(slot.id, records, cost || 0);
+  if (!slot || !slot.id || !settle || slot.closed) return;
+  await settle(slot.id, records, cost || 0);
+  slot.closed = true;
 }
 
 function missKey(token, key) {
@@ -135,40 +137,54 @@ async function searchArea(q, limit, opts) {
   if (slot.allowed <= 0) return { fallback: true, reason: 'quota', notice: regrid.fallbackNotice('quota') };
   ask = slot.allowed;
   if (!claim) remaining = Math.max(remaining, ask);
-  let response;
+  const filtered = !!((q.land_use && q.land_use !== 'any') || (q.owner_type && q.owner_type !== 'any') || q.absentee_only || q.min_value || q.max_value);
   try {
-    response = await regrid.request(regrid.buildQuery(q, ask), { token, fetchImpl });
-  } catch (e) {
-    await release(settle, slot, 0, 0);
-    return { fallback: true, reason: 'error', notice: e && e.name === 'AbortError' ? 'Regrid took too long. County rolls were used instead.' : regrid.fallbackNotice('error') };
+    let response;
+    try {
+      response = await regrid.request(regrid.buildQuery(q, ask), { token, fetchImpl });
+    } catch (e) {
+      await release(settle, slot, 0, 0);
+      return { fallback: true, reason: 'error', notice: e && e.name === 'AbortError' ? 'Regrid took too long. County rolls were used instead.' : regrid.fallbackNotice('error') };
+    }
+    const why = regrid.fallbackReason(response.status, response.body);
+    const features = regrid.featuresOf(response.body);
+    if (why || !features.length) {
+      const reason = why || (filtered ? 'filters' : 'coverage');
+      await release(settle, slot, 0, 0);
+      if (reason === 'quota' || reason === 'expired') await rememberMiss(cache, trialMissId(token), reason);
+      else if (reason !== 'error') await rememberMiss(cache, missKey(token, key), reason);
+      return { fallback: true, reason, notice: regrid.fallbackNotice(reason) };
+    }
+    const pulled = today();
+    const fetchedRows = features.map(f => regrid.mapFeature(f, pulled)).filter(Boolean);
+    const parcels = fetchedRows.filter(p => matches(p, q)).slice(0, limit);
+    const fetched = fetchedRows.length;
+    const cost = Math.round(fetched * costEach * 10000) / 10000;
+    if (!fetchedRows.length) {
+      await release(settle, slot, 0, 0);
+      return { fallback: true, reason: 'coverage' };
+    }
+    // A full page that local filters cut short is not the whole answer. Do not
+    // remember it as "nothing matched"; county rolls can still apply the filters.
+    const dropped = parcels.length < fetchedRows.length;
+    if (filtered && dropped && fetched >= ask && parcels.length < limit) {
+      await release(settle, slot, fetched, cost);
+      if (cache) await storeAll(cache, fetchedRows).catch(() => {});
+      return { fallback: true, reason: 'filters', notice: regrid.fallbackNotice('filters') };
+    }
+    for (const p of fetchedRows) p.address_key = regrid.addressKey(p.address, p.town, p.state);
+    await release(settle, slot, fetched, cost);
+    if (cache) {
+      await storeAll(cache, fetchedRows);
+      await cache.put({ parcel_id: key, address_key: '', source: 'regrid', pulled_at: pulled, ids: parcels.map(p => p.parcel_id) });
+    }
+    const left = claim ? ask : remaining;
+    const short = ask < limit ? `The Regrid trial has ${left} records left, so this search asked for ${ask}.` : null;
+    const notice = parcels.length ? short : 'Regrid returned parcels, and none matched those filters.';
+    return { ok: true, parcels: parcels.map(toPublic), fetched, cost, cached: false, notice, usageId: slot.id };
+  } finally {
+    if (!slot.closed) await release(settle, slot, 0, 0).catch(() => {});
   }
-  const why = regrid.fallbackReason(response.status, response.body);
-  if (why || !regrid.featuresOf(response.body).length) {
-    const reason = why || 'coverage';
-    await release(settle, slot, 0, 0);
-    if (reason === 'quota' || reason === 'expired') await rememberMiss(cache, trialMissId(token), reason);
-    else await rememberMiss(cache, missKey(token, key), reason);
-    return { fallback: true, reason, notice: regrid.fallbackNotice(reason) };
-  }
-  const pulled = today();
-  const fetchedRows = regrid.featuresOf(response.body).map(f => regrid.mapFeature(f, pulled)).filter(Boolean);
-  const parcels = fetchedRows.filter(p => matches(p, q)).slice(0, limit);
-  if (!fetchedRows.length) {
-    await release(settle, slot, 0, 0);
-    return { fallback: true, reason: 'coverage' };
-  }
-  for (const p of fetchedRows) p.address_key = regrid.addressKey(p.address, p.town, p.state);
-  if (cache) {
-    await storeAll(cache, fetchedRows);
-    await cache.put({ parcel_id: key, address_key: '', source: 'regrid', pulled_at: pulled, ids: parcels.map(p => p.parcel_id) });
-  }
-  const fetched = fetchedRows.length;
-  const cost = Math.round(fetched * costEach * 10000) / 10000;
-  await release(settle, slot, fetched, cost);
-  const left = claim ? ask : remaining;
-  const short = ask < limit ? `The Regrid trial has ${left} records left, so this search asked for ${ask}.` : null;
-  const notice = parcels.length ? short : 'Regrid returned parcels, and none matched those filters.';
-  return { ok: true, parcels: parcels.map(toPublic), fetched, cost, cached: false, notice, usageId: slot.id };
 }
 
 async function lookupAddress(address, opts) {
@@ -189,33 +205,37 @@ async function lookupAddress(address, opts) {
   if (budget > 0 && (monthSpend || 0) + costEach > budget) return { fallback: true, reason: 'cap', notice: regrid.fallbackNotice('cap') };
   const slot = await takeSlot(claim, 1);
   if (slot.allowed <= 0) return { fallback: true, reason: 'quota', notice: regrid.fallbackNotice('quota') };
-  let response;
   try {
-    response = await regrid.request(regrid.buildAddress(address), { token, fetchImpl });
-  } catch (_) {
-    await release(settle, slot, 0, 0);
-    return { fallback: true, reason: 'error', notice: regrid.fallbackNotice('error') };
+    let response;
+    try {
+      response = await regrid.request(regrid.buildAddress(address), { token, fetchImpl });
+    } catch (_) {
+      await release(settle, slot, 0, 0);
+      return { fallback: true, reason: 'error', notice: regrid.fallbackNotice('error') };
+    }
+    const why = regrid.fallbackReason(response.status, response.body);
+    if (why || !regrid.featuresOf(response.body).length) {
+      const reason = why || 'coverage';
+      await release(settle, slot, 0, 0);
+      if (reason === 'quota' || reason === 'expired') await rememberMiss(cache, trialMissId(token), reason);
+      else if (reason !== 'error') await rememberMiss(cache, missKey(token, key), reason);
+      return { fallback: true, reason, notice: regrid.fallbackNotice(reason) };
+    }
+    const parcel = regrid.mapFeature(regrid.featuresOf(response.body)[0], today());
+    if (!parcel) {
+      await release(settle, slot, 0, 0);
+      return { fallback: true, reason: 'coverage' };
+    }
+    parcel.address_key = key;
+    if (cache) {
+      await cache.put(parcel);
+      await cache.put({ parcel_id: key, source: 'regrid', pulled_at: parcel.pulled_at, payload: { parcel }, parcel });
+    }
+    await release(settle, slot, 1, costEach);
+    return { ok: true, parcel: toPublic(parcel), fetched: 1, cost: costEach, cached: false, usageId: slot.id };
+  } finally {
+    if (!slot.closed) await release(settle, slot, 0, 0).catch(() => {});
   }
-  const why = regrid.fallbackReason(response.status, response.body);
-  if (why || !regrid.featuresOf(response.body).length) {
-    const reason = why || 'coverage';
-    await release(settle, slot, 0, 0);
-    if (reason === 'quota' || reason === 'expired') await rememberMiss(cache, trialMissId(token), reason);
-    else await rememberMiss(cache, missKey(token, key), reason);
-    return { fallback: true, reason, notice: regrid.fallbackNotice(reason) };
-  }
-  const parcel = regrid.mapFeature(regrid.featuresOf(response.body)[0], today());
-  if (!parcel) {
-    await release(settle, slot, 0, 0);
-    return { fallback: true, reason: 'coverage' };
-  }
-  parcel.address_key = key;
-  if (cache) {
-    await cache.put(parcel);
-    await cache.put({ parcel_id: key, source: 'regrid', pulled_at: parcel.pulled_at, payload: { parcel }, parcel });
-  }
-  await release(settle, slot, 1, costEach);
-  return { ok: true, parcel: toPublic(parcel), fetched: 1, cost: costEach, cached: false, usageId: slot.id };
 }
 
 module.exports = { searchArea, lookupAddress, dbCache, toPublic };

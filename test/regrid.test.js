@@ -192,6 +192,71 @@ test('a failed pull gives the reserved trial records back', async () => {
   assert.deepEqual(settled, [{ id: 9, records: 0, cost: 0 }]);
 });
 
+test('a vacant search asks Regrid for vacant land before the record limit', async () => {
+  const url = decodeURIComponent(regrid.buildQuery({ state: 'TX', city: 'Austin', land_use: 'vacant', owner_type: 'individual' }, 20));
+  assert.match(url, /fields\[lbcs_activity\]\[in\]=/);
+  assert.match(url, /9500/);
+  assert.match(url, /fields\[lbcs_ownership\]\[in\]=/);
+  assert.match(url, /1100/);
+  assert.match(url, /limit=20/);
+});
+
+test('an ordinary owner name is an individual, and a residential label counts as single-family', async () => {
+  const person = JSON.parse(JSON.stringify(feature));
+  person.properties.ll_uuid = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  person.properties.fields.owner = 'JANE RECORD';
+  const found = await parcels.searchArea({ state: 'TX', city: 'Austin', land_use: 'vacant', owner_type: 'individual' }, 5, {
+    token: 'secret-token',
+    fetchImpl: async () => ({ status: 200, json: async () => ({ parcels: { features: [person] } }) }),
+    cache: memoryCache(),
+  });
+  assert.equal(found.ok, true);
+  assert.equal(found.parcels.length, 1);
+  assert.equal(found.parcels[0].owner_type, 'individual');
+  const home = JSON.parse(JSON.stringify(feature));
+  home.properties.ll_uuid = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+  home.properties.fields.usedesc = 'Residential';
+  home.properties.fields.yearbuilt = 1980;
+  const houses = await parcels.searchArea({ state: 'TX', city: 'Austin', land_use: 'single_family' }, 5, {
+    token: 'secret-token',
+    fetchImpl: async () => ({ status: 200, json: async () => ({ parcels: { features: [home] } }) }),
+    cache: memoryCache(),
+  });
+  assert.equal(houses.parcels.length, 1);
+});
+
+test('a full page that does not match the filters is not stored as an empty result', async () => {
+  let calls = 0;
+  const home = JSON.parse(JSON.stringify(feature));
+  home.properties.fields.usedesc = 'SINGLE FAMILY';
+  home.properties.fields.yearbuilt = 1990;
+  const fetchImpl = async () => {
+    calls += 1;
+    return { status: 200, json: async () => ({ parcels: { features: [home, { ...home, properties: { ...home.properties, ll_uuid: 'ffffffff-ffff-ffff-ffff-ffffffffffff' } }] } }) };
+  };
+  const cache = memoryCache();
+  const q = { state: 'TX', city: 'Austin', land_use: 'vacant' };
+  const first = await parcels.searchArea(q, 2, { token: 'secret-token', fetchImpl, cache });
+  assert.equal(first.reason, 'filters');
+  assert.match(first.notice, /County rolls were used instead/);
+  const second = await parcels.searchArea(q, 2, { token: 'secret-token', fetchImpl, cache });
+  assert.equal(second.reason, 'filters');
+  assert.equal(calls, 2);
+});
+
+test('a query that fails before Regrid answers gives the reservation back', async () => {
+  const settled = [];
+  const out = await parcels.searchArea({ state: 'T', city: 'Austin', land_use: 'vacant' }, 4, {
+    token: 'secret-token',
+    fetchImpl: async () => { throw new Error('should not be called'); },
+    cache: memoryCache(),
+    claim: async (n) => ({ id: 3, allowed: n }),
+    settle: async (id, records, cost) => { settled.push({ id, records, cost }); },
+  });
+  assert.equal(out.reason, 'error');
+  assert.deepEqual(settled, [{ id: 3, records: 0, cost: 0 }]);
+});
+
 test('a Regrid error is a fallback, not a made-up parcel', async () => {
   process.env.REGRID_MONTHLY_BUDGET_USD = '10';
   process.env.REGRID_USD_PER_RECORD = '0.02';

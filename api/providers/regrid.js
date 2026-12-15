@@ -34,6 +34,7 @@ function fallbackNotice(reason) {
   if (reason === 'expired') return 'The Regrid trial has expired. County rolls were used instead.';
   if (reason === 'cap') return 'The Regrid spend cap is reached. County rolls were used instead.';
   if (reason === 'error') return 'Regrid did not answer. County rolls were used instead.';
+  if (reason === 'filters') return 'Regrid did not return enough parcels for those filters. County rolls were used instead.';
   return null;
 }
 
@@ -84,6 +85,17 @@ function queryKey(q, limit) {
   return 'q:' + require('crypto').createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 32);
 }
 
+// Activity codes from Regrid's Land Use Code Keys. One field, so the record limit
+// applies to matching parcels. Regrid allows at most four fields on a query.
+const ACTIVITY = {
+  vacant: [1900, 2900, 3900, 4900, 7900, 8900, 9500, 9510],
+  farm_forest: [8100, 8200, 8300, 8400, 8900],
+  single_family: [1000, 1100],
+  residential: [1000, 1100, 1200, 1300],
+  commercial: [2000, 2100, 2200, 2300, 3000, 3100, 3120],
+};
+const OWNERSHIP = { individual: [1100], trust: [1200], company: [1500] };
+
 function buildQuery(q, limit) {
   const st = String(q.state || '').trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(st)) {
@@ -96,6 +108,10 @@ function buildQuery(q, limit) {
   if (q.zip) params.set('fields[szip][eq]', String(q.zip).trim());
   else if (q.city) params.set('fields[scity][ilike]', String(q.city).trim());
   else if (q.county) params.set('fields[county][ilike]', String(q.county).trim().replace(/\s+county$/i, ''));
+  const use = ACTIVITY[q.land_use];
+  if (use) params.set('fields[lbcs_activity][in]', JSON.stringify(use));
+  const who = q.owner_type && q.owner_type !== 'any' ? OWNERSHIP[q.owner_type] : null;
+  if (who) params.set('fields[lbcs_ownership][in]', JSON.stringify(who));
   params.set('limit', String(limit));
   params.set('return_geometry', 'false');
   params.set('return_count', 'true');
@@ -132,19 +148,20 @@ function num(v) {
 }
 
 // Same recorded-name rules as the assessor cards. Nothing here is guessed from age or family status.
-function ownerFacts(owner, price, rawType) {
+function ownerFacts(owner, price, rawType, ownershipCode) {
   const raw = String(rawType || '').toLowerCase();
   const o = String(owner || '').toUpperCase();
+  const code = Number(ownershipCode);
   let how = '';
   if (/ESTATE|HEIRS|ADMINISTRATOR|EXECUTOR/.test(o)) how = 'inherit';
-  else if (/trust/.test(raw) || /TRUST|TRUSTEE|REV TR|\bTR\b/.test(o)) how = 'trust';
-  else if (/compan|corp|llc|business|organ/.test(raw) || /LLC|INC\b|CORP|\bLP\b|LTD|PROPERTIES|HOLDINGS|REALTY/.test(o)) how = 'llc';
+  else if (code === 1200 || /trust/.test(raw) || /TRUST|TRUSTEE|REV TR|\bTR\b/.test(o)) how = 'trust';
+  else if (code === 1500 || /compan|corp|llc|business|organ/.test(raw) || /LLC|INC\b|CORP|\bLP\b|LTD|PROPERTIES|HOLDINGS|REALTY/.test(o)) how = 'llc';
   else if (price === 0) how = 'family';
   else if (price > 0) how = 'purchase';
   let owner_type = '';
-  if (/trust/.test(raw) || how === 'trust') owner_type = 'trust';
-  else if (/compan|corp|llc|business|organ/.test(raw) || how === 'llc') owner_type = 'company';
-  else if (/indiv|person/.test(raw) || how === 'inherit' || how === 'family' || how === 'purchase') owner_type = 'individual';
+  if (code === 1200 || /trust/.test(raw) || how === 'trust') owner_type = 'trust';
+  else if (code === 1500 || /compan|corp|llc|business|organ/.test(raw) || how === 'llc') owner_type = 'company';
+  else if (code === 1100 || code === 1000 || /indiv|person/.test(raw) || how === 'inherit' || how === 'family' || how === 'purchase' || o.trim()) owner_type = 'individual';
   return { owner_type, how_acquired: how };
 }
 
@@ -160,8 +177,8 @@ function mapFeature(feature, pulledAt) {
   const src = 'Regrid';
   const acres = num(f.ll_gisacre != null ? f.ll_gisacre : f.gisacre);
   const saleYear = f.saledate ? parseInt(String(f.saledate).slice(0, 4), 10) : null;
-  const useDesc = f.usedesc || f.usecode || '';
-  const facts = ownerFacts(f.owner, num(f.saleprice), f.owntype || f.owner_type);
+  const useDesc = [f.usedesc, f.usecode, f.lbcs_activity_desc, f.lbcs_function_desc, f.lbcs_structure_desc, f.lbcs_site_desc].filter(Boolean).join(' ');
+  const facts = ownerFacts(f.owner, num(f.saleprice), f.owntype || f.owner_type, f.lbcs_ownership);
   const mailState = String(f.mail_state2 || '').toUpperCase();
   const siteState = String(f.state2 || '').toUpperCase();
   const mailCity = String(f.mail_city || '').toUpperCase();
