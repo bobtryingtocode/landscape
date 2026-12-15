@@ -20,7 +20,7 @@ Code charges Agent $25, Broker $50, Investor $75, plus a $25 / 100-parcel pack. 
 The brief names Regrid. The product reads county rolls through Apify and, in New Hampshire, GRANIT plus Vision. Switching providers changes cost, license, and what can be shown. Do not switch until the owner says so.
 
 ### B4. Legal copy — blocked
-Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app. The Value screen and the Returns screen say "Estimate" only. The draft sentences in `finance.js` (`DRAFT_DISCLAIMERS`), including "not an appraisal" and "not tax, legal, or investment advice", stay hidden until the owner approves them.
+Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app. The Value screen and the Returns screen say "Estimate" only. The draft sentences in `finance.js` (`DRAFT_DISCLAIMERS`), including "not an appraisal", "not tax, legal, or investment advice", and "Get a contractor quote before you rely on them", stay hidden until the owner approves them. The Build screen says "Estimate" only.
 
 ---
 

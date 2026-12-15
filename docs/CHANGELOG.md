@@ -2,6 +2,10 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Build cost on a parcel — 15 December 2026
+
+Open any parcel and tap Build. The screen shows the National Association of Home Builders 2024 survey: a national average of $428,215 to build a new single-family home, about $162 per square foot for the survey's average house of 2,647 square feet, from 41 builders. Lot cost, financing, overhead, marketing, commission, and profit from that same survey are listed separately and are not called construction. Those figures are estimates. They are not adjusted to this parcel, and the screen does not multiply the per-square-foot note by this house. Your own construction budget stays blank until you type a number or tap the button that uses the national average. Anything the survey does not name stays blank until you type it. The draft legal sentence is still not shown.
+
 ## Returns on a parcel — 15 December 2026
 
 Open any parcel and tap Returns. Yearly rent, vacancy, and operating expenses stay blank until you type them. A blank is not treated as zero, and Landscape does not look up a rent. If you already typed sales on Value, that likely price is used and labelled. If you already entered a payment, that yearly principal and interest is used and labelled. A repair total, when one is saved, is shown and is not subtracted as a yearly expense. Cap rate, cash-on-cash, and debt coverage each stay blank until their own inputs are present. The draft legal sentence is still not shown.

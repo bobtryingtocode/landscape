@@ -11,7 +11,105 @@
   const DRAFT_DISCLAIMERS = {
     value: 'Draft, not approved: This value is an estimate from the comps supplied here. It is not an appraisal.',
     returns: 'Draft, not approved: Returns are a planning estimate. They are not tax, legal, or investment advice.',
+    costs: 'Draft, not approved: Repair and build figures are a planning range. Get a contractor quote before you rely on them.',
   };
+
+  // National averages for building a new home in 2024. Not a quote for a particular parcel.
+  // NAHB, Cost of Constructing a Home, survey of homes built in 2024, published January 2025.
+  // Usable responses from 41 builders. Average finished area 2,647 sq ft. Average lot 20,907 sq ft.
+  // Group totals and line items are printed as published. Rounding means parts may not add to the totals.
+  // The survey's own words for the construction cost per square foot are "about $162 per square foot".
+  const NEW_HOME_BUILD = {
+    reviewed: '2026-12-15',
+    year: 2024,
+    averageSqft: 2647,
+    averageLotSqft: 20907,
+    builders: 41,
+    perSqftNote: 'about $162 per square foot',
+    constructionTotal: 428215,
+    salePrice: 665298,
+    source: 'National Association of Home Builders, Cost of Constructing a Home, 2024 survey, published January 2025. National averages for a new single-family home from 41 builders. Not adjusted to this parcel.',
+    sourceUrl: 'https://www.nahb.org/-/media/NAHB/news-and-economics/docs/housing-economics-plus/special-studies/2025/special-study-cost-of-constructing-a-home-2024-january-2025.pdf',
+    stages: [
+      { id: 'site', label: 'Site work', amount: 32719, items: [
+        { label: 'Building permit fees', amount: 7640 },
+        { label: 'Impact fee', amount: 6367 },
+        { label: 'Water and sewer fees and inspections', amount: 6260 },
+        { label: 'Architecture and engineering', amount: 6480 },
+        { label: 'Other site work', amount: 5972 },
+      ] },
+      { id: 'foundation', label: 'Foundations', amount: 44748, items: [
+        { label: 'Excavation, foundation, concrete, retaining walls, and backfill', amount: 43002 },
+        { label: 'Other foundation', amount: 1747 },
+      ] },
+      { id: 'framing', label: 'Framing', amount: 70982, items: [
+        { label: 'Framing, including roof', amount: 49763 },
+        { label: 'Trusses, if not included above', amount: 12903 },
+        { label: 'Sheathing, if not included above', amount: 6513 },
+        { label: 'General metal and steel', amount: 1718 },
+        { label: 'Other framing', amount: 85 },
+      ] },
+      { id: 'exterior', label: 'Exterior finishes', amount: 57510, items: [
+        { label: 'Exterior wall finish', amount: 24450 },
+        { label: 'Roofing', amount: 16732 },
+        { label: 'Windows and doors, including garage door', amount: 15990 },
+        { label: 'Other exterior', amount: 338 },
+      ] },
+      { id: 'systems', label: 'Major systems rough-ins', amount: 82319, items: [
+        { label: 'Plumbing, except fixtures', amount: 27180 },
+        { label: 'Electrical, except fixtures', amount: 27383 },
+        { label: 'HVAC', amount: 26938 },
+        { label: 'Other systems', amount: 817 },
+      ] },
+      { id: 'interior', label: 'Interior finishes', amount: 103391, items: [
+        { label: 'Insulation', amount: 6992 },
+        { label: 'Drywall', amount: 13962 },
+        { label: 'Interior trims, doors, and mirrors', amount: 12920 },
+        { label: 'Painting', amount: 11150 },
+        { label: 'Lighting', amount: 5392 },
+        { label: 'Cabinets and countertops', amount: 19056 },
+        { label: 'Appliances', amount: 7499 },
+        { label: 'Flooring', amount: 15388 },
+        { label: 'Plumbing fixtures', amount: 7922 },
+        { label: 'Fireplace', amount: 2378 },
+        { label: 'Other interior', amount: 732 },
+      ] },
+      { id: 'final', label: 'Final steps', amount: 27710, items: [
+        { label: 'Landscaping', amount: 9269 },
+        { label: 'Outdoor structures, deck, patio, porches', amount: 4722 },
+        { label: 'Driveway', amount: 9635 },
+        { label: 'Clean up', amount: 3183 },
+        { label: 'Other final steps', amount: 902 },
+      ] },
+      { id: 'other', label: 'Other', amount: 8835, items: [] },
+    ],
+    saleLines: [
+      { label: 'Finished lot cost, including financing', amount: 91057 },
+      { label: 'Financing cost', amount: 10220 },
+      { label: 'Overhead and general expenses', amount: 38248 },
+      { label: 'Marketing cost', amount: 5633 },
+      { label: 'Sales commission', amount: 18955 },
+      { label: 'Profit', amount: 72971 },
+    ],
+  };
+
+  function buildBudget(input) {
+    const d = input || {};
+    const budget = entered(d.budget);
+    const rows = (d.lines || []).map(line => ({ label: (line && line.label) || '', amount: entered(line && line.amount) }));
+    const missing = [];
+    if (budget == null) missing.push('your construction budget');
+    for (const row of rows) if (row.amount == null) missing.push(row.label || 'an unnamed line');
+    const negative = (budget != null && budget < 0) || rows.some(row => row.amount != null && row.amount < 0);
+    if (!rows.length && budget == null) {
+      return { total: null, budget, rows, missing, note: 'No build cost for this parcel.' };
+    }
+    if (missing.length || negative) {
+      return { total: null, budget, rows, missing, note: negative ? 'A build amount cannot be negative.' : 'Enter your construction budget, and every added line including 0, before a total for this parcel is shown.' };
+    }
+    const extra = rows.reduce((sum, row) => sum + row.amount, 0);
+    return { total: roundMoney(budget + extra), budget, rows, missing: [], note: 'Estimate. This is the construction budget you entered, plus any extra lines you typed.' };
+  }
 
   function roundMoney(n) {
     if (!Number.isFinite(n)) return null;
@@ -196,5 +294,6 @@
     DRAFT_DISCLAIMERS, roundMoney, entered, adjustComp, valueFromComps, valueSheet,
     monthlyPrincipalAndInterest, netOperatingIncome, capRate, cashOnCash, debtCoverageRatio,
     yearlyFromPaymentDeal, savedRepairTotal, returnContext, dealReturns,
+    NEW_HOME_BUILD, buildBudget,
   };
 });
