@@ -29,6 +29,7 @@ test('a portfolio total stays blank when any figure is missing', () => {
   const sum = board.sumKnown(board.assessedAmounts(parcels));
   assert.equal(sum.total, null);
   assert.equal(sum.missing, 1);
+  assert.equal(board.assessedAmounts([{ assessed_total: 0, assessed_land: 88000 }])[0], null);
   assert.match(sum.note, /did not fill one in/);
   const complete = board.sumKnown(board.assessedAmounts([{ assessed_total: 100 }, { assessed_total: 50.5 }]));
   assert.equal(complete.total, 150.5);
