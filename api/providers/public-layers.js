@@ -240,9 +240,10 @@ async function placeContext(input, deps) {
       pulled_at: geo.pulled_at,
       fields: geo.point ? { matched_address: geo.point.matched, longitude: geo.point.lon, latitude: geo.point.lat } : {},
     });
-    if (geo.point) { lon = geo.point.lon; lat = geo.point.lat; }
+    lon = geo.point ? geo.point.lon : NaN;
+    lat = geo.point ? geo.point.lat : NaN;
   }
-  if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+  if (!usablePoint(lon, lat)) {
     layers.push(unavailable('FEMA flood zone'));
     layers.push(unavailable('USGS elevation'));
     layers.push(unavailable('Open parcel service', 'Source unavailable. A map point is required, and the Census geocoder did not return one.'));

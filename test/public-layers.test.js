@@ -86,6 +86,7 @@ test('the parcel page tells the reader when a public layer is missing', () => {
   assert.match(html, /Zillow, Realtor.com, and Redfin are not read/);
   assert.match(html, /S\.search&&S\.search\.state/);
   assert.match(html, /blockedListingPage\(b\.url\)/);
+  assert.match(html, /listingPageRefused\(h,rec\.url\|\|b\.url\)/);
   assert.match(html, /body\.action!=='place_layers'/);
   assert.match(api, /case 'place_layers'/);
   assert.match(api, /blockedListingHost/);
@@ -127,6 +128,19 @@ test('a blank coordinate is not treated as zero, and a Guam point is kept', asyn
   assert.equal(layers.usablePoint(144.75, 13.47), true);
   assert.equal(layers.usablePoint(0, 0), false);
   assert.ok(Number.isNaN(layers.readCoord(null)));
+});
+
+test('a rejected point is not sent on when geocoding fails', async () => {
+  const seen = [];
+  const fetchImpl = async url => {
+    seen.push(String(url));
+    return { ok: true, status: 200, json: async () => ({ result: { addressMatches: [] } }) };
+  };
+  const out = await layers.placeContext({ address: 'nowhere', lon: 0, lat: 0, state: 'NH', county: 'Example' }, { env: {}, fetchImpl });
+  assert.equal(out.layers.find(layer => layer.name === 'FEMA flood zone').status, 'unavailable');
+  assert.equal(seen.some(url => url.includes('hazards.fema.gov')), false);
+  assert.equal(seen.some(url => url.includes('epqs.nationalmap.gov')), false);
+  assert.equal(seen.some(url => url.includes('arcgis.com')), false);
 });
 
 test('a redirect onto a listing portal is refused before that page is read', async () => {
