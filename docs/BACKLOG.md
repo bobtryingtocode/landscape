@@ -20,7 +20,7 @@ Code charges Agent $25, Broker $50, Investor $75, plus a $25 / 100-parcel pack. 
 The brief names Regrid. The product reads county rolls through Apify and, in New Hampshire, GRANIT plus Vision. Switching providers changes cost, license, and what can be shown. Do not switch until the owner says so.
 
 ### B4. Legal copy — blocked
-Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app. The Value screen and the Returns screen say "Estimate" only. The draft sentences in `finance.js` (`DRAFT_DISCLAIMERS`), including "not an appraisal" and "not tax, legal, or investment advice", stay hidden until the owner approves them.
+Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app. The Value, Returns, and Costs screens say "Estimate" only. The draft sentences in `finance.js` (`DRAFT_DISCLAIMERS`), including "not an appraisal", "not tax, legal, or investment advice", and "Get a contractor quote before you rely on them", stay hidden until the owner approves them.
 
 ---
 
@@ -56,6 +56,8 @@ Assessor URL is stored sometimes. Assessed value, sale, and score inputs should 
 
 ### 9. Sold comps are typed in by hand — open
 Value now keeps a list of sales you type: price, size, date, and distance. The range uses only those sales. A town `$/acre` or `$/sqft` still feeds the older score, and Value labels that figure as a rate, not a sale. No sold-listing feed is connected. Do not add one until the owner picks a provider.
+
+Repair costs can be typed on the Costs screen. The only published dollar table on that screen is the NAHB 2024 national average for building a new home, labelled as an estimate and kept out of the repair total. There is still no repair price for an existing house. Do not invent one.
 
 ### 10. Usable area is a flag, not a measurement — open
 Wetlands, slope, setbacks, and easements are not measured. The build score already drops when wetlands are "major" or unknown. Next step is a real layer with a date, or an explicit "not measured" on the dial. Do not invent acreage.

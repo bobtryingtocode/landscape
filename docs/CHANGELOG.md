@@ -2,6 +2,10 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Repair costs on a parcel — 15 December 2026
+
+Open any parcel and tap Costs. You type each repair and its amount. The total appears when every line has an amount, including zero. A blank line stays out of the total, and Landscape does not fill one in. The county roll and Regrid do not supply a repair price. Beside the list is the National Association of Home Builders 2024 national average for building a new single-family home, labelled as an estimate and as not a repair quote. Those figures are not added to your total. The draft legal sentence is still not shown.
+
 ## Returns on a parcel — 15 December 2026
 
 Open any parcel and tap Returns. Yearly rent, vacancy, and operating expenses stay blank until you type them. A blank is not treated as zero, and Landscape does not look up a rent. If you already typed sales on Value, that likely price is used and labelled. If you already entered a payment, that yearly principal and interest is used and labelled. A repair total, when one is saved, is shown and is not subtracted as a yearly expense. Cap rate, cash-on-cash, and debt coverage each stay blank until their own inputs are present. The draft legal sentence is still not shown.
