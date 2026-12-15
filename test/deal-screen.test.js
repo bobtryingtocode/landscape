@@ -22,6 +22,29 @@ test('the payment screen shows an estimate and does not show the draft legal sen
   assert.doesNotMatch(html, /not an appraisal/i);
 });
 
+test('a missing price is named, and a copied assessor total says so', () => {
+  const result = finance.dealPayment({ price: null, downPercent: 20, years: 30, annualRatePercent: 6.5 });
+  const html = deal.paymentForm({
+    preset: 'conventional', price: null, priceSource: '', downPercent: 20, annualRatePercent: 6.5, years: 30, assessedTotal: 120000,
+  }, result, finance.LOAN_PRESETS);
+  assert.match(html, /purchase price/);
+  assert.doesNotMatch(html, /Type an interest rate/);
+  const copied = deal.paymentForm({
+    preset: 'conventional', price: 120000, priceSource: 'You, copied from the assessor total', downPercent: 20, annualRatePercent: null, years: 30, assessedTotal: 120000,
+  }, finance.dealPayment({ price: 120000, downPercent: 20, years: 30 }), finance.LOAN_PRESETS);
+  assert.match(copied, /purchase price is the assessed total you copied/);
+  const edited = deal.syncDeal({ price: 100, priceSource: 'Listing ask', assessedTotal: 1 }, { listed: true, ask: 250000, assessed_total: 90000 });
+  assert.equal(edited.price, 250000);
+  assert.equal(edited.assessedTotal, 90000);
+});
+
+test('the native bundle copies the payment scripts', () => {
+  const fs = require('fs');
+  const src = fs.readFileSync(require('path').join(__dirname, '..', 'mobile', 'scripts', 'sync-www.mjs'), 'utf8');
+  assert.match(src, /finance\.js/);
+  assert.match(src, /deal-screen\.js/);
+});
+
 test('other deal tabs say they are empty', () => {
   const html = deal.otherTab('value');
   assert.match(html, /Not in this version/);

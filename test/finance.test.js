@@ -105,6 +105,12 @@ test('a payment stays blank until the rate is typed, and missing tax is not trea
   assert.equal(partial.cashToClose, null);
   assert.ok(partial.missingCash.includes('closing costs'));
   assert.equal(partial.aboveBaseline, false);
+  assert.equal(partial.alreadyAt80, true);
+  assert.equal(partial.balanceHits80Month, null);
+  const typed = finance.dealPayment({ price: '$735,000', downPercent: '20%', years: 30, annualRatePercent: '6.5%', taxAnnual: 0, insuranceMonthly: 0, mortgageInsuranceMonthly: 0, hoaMonthly: 0, floodMonthly: 0, closingCosts: 0, prepaids: 0, reserves: 0, sellerCredits: 0, points: 0 });
+  assert.equal(typed.price, 735000);
+  assert.equal(typed.down, 147000);
+  assert.equal(typed.pi.payment, 3716.56);
   const jumbo = finance.dealPayment({ price: 1000000, downPercent: 0, years: 30, annualRatePercent: 6.5, taxAnnual: 0, insuranceMonthly: 0, mortgageInsuranceMonthly: 0, hoaMonthly: 0, floodMonthly: 0, closingCosts: 0, prepaids: 0, reserves: 0, sellerCredits: 0, points: 0 });
   assert.equal(jumbo.aboveBaseline, true);
   assert.equal(jumbo.baselineLimit, 832750);

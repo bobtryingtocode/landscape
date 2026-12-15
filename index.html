@@ -632,18 +632,20 @@ function freshDeal(p){
   const listed=!!(p.listed&&p.ask>0);
   return {preset:'conventional',price:listed?p.ask:null,priceSource:listed?'Listing ask':'',downPercent:preset.downPercent,annualRatePercent:null,years:preset.years,taxAnnual:null,insuranceMonthly:null,mortgageInsuranceMonthly:null,hoaMonthly:null,floodMonthly:null,closingCosts:null,prepaids:null,reserves:null,sellerCredits:null,points:null,extraMonthly:null,assessedTotal:p.assessed_total||0};
 }
-function openDeal(id){cur=S.parcels.find(p=>p.id===id);if(!cur)return;if(!S.deals)S.deals={};if(!S.deals[id])S.deals[id]=freshDeal(cur);go('deal')}
+function openDeal(id){cur=S.parcels.find(p=>p.id===id);if(!cur)return;if(!S.deals)S.deals={};if(!S.deals[id])S.deals[id]=freshDeal(cur);else S.deals[id]=LandscapeDeal.syncDeal(S.deals[id],cur);go('deal')}
 function readDealInputs(deal){
-  const grab=id=>{const el=$('#'+id);if(!el)return null;const t=el.value.trim();if(t==='')return null;const n=Number(t);return Number.isFinite(n)?n:null};
+  const grab=id=>{const el=$('#'+id);if(!el)return null;return LandscapeFinance.entered(el.value)};
   deal.price=grab('deal-price');deal.downPercent=grab('deal-down');deal.annualRatePercent=grab('deal-rate');deal.years=grab('deal-years');
   deal.taxAnnual=grab('deal-tax');deal.insuranceMonthly=grab('deal-ins');deal.mortgageInsuranceMonthly=grab('deal-mi');deal.hoaMonthly=grab('deal-hoa');deal.floodMonthly=grab('deal-flood');
   deal.closingCosts=grab('deal-close');deal.prepaids=grab('deal-prepay');deal.reserves=grab('deal-reserve');deal.sellerCredits=grab('deal-credit');deal.points=grab('deal-points');deal.extraMonthly=grab('deal-extra');
   if(deal.priceSource==='Listing ask'&&deal.price!==(cur&&cur.ask))deal.priceSource='You';
+  if(deal.priceSource&&deal.priceSource.indexOf('assessor')>=0&&deal.price!==deal.assessedTotal)deal.priceSource='You';
   if(!deal.priceSource&&deal.price!=null)deal.priceSource='You';
 }
 function renderDeal(p,tab){
   const root=$('#dealRoot');if(!root||!window.LandscapeDeal||!window.LandscapeFinance)return;
   if(!S.deals[p.id])S.deals[p.id]=freshDeal(p);
+  S.deals[p.id]=LandscapeDeal.syncDeal(S.deals[p.id],p);
   const deal=S.deals[p.id];
   const which=tab||'payment';
   const result=LandscapeFinance.dealPayment(deal);

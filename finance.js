@@ -144,7 +144,8 @@
 
   function entered(v) {
     if (v == null || v === '') return null;
-    const n = typeof v === 'number' ? v : Number(v);
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    const n = Number(String(v).trim().replace(/[$,%\s]/g, ''));
     return Number.isFinite(n) ? n : null;
   }
 
@@ -188,25 +189,37 @@
     if (!missingCash.length) {
       cashToClose = roundMoney(cashParts.reduce((sum, [name, n]) => sum + (name === 'seller credits' ? -n : n), 0));
     }
+    const missingForPayment = [];
+    if (price == null) missingForPayment.push('a purchase price');
+    if (down == null) missingForPayment.push('a down payment');
+    if (rate == null) missingForPayment.push('an interest rate');
+    if (years == null || years <= 0) missingForPayment.push('a term in years');
+    const extraMonthly = entered(d.extraMonthly);
     let balanceHits80Month = null;
+    let alreadyAt80 = false;
     if (pi && price > 0 && loan > 0 && rate > 0) {
       const target = price * 0.8;
-      let bal = loan;
-      const r = (rate / 100) / 12;
-      const extra = entered(d.extraMonthly) || 0;
-      for (let m = 1; m <= pi.months; m++) {
-        const interest = bal * r;
-        const due = pi.payment + extra;
-        if (due <= interest) break;
-        bal = bal - (due - interest);
-        if (bal <= target) { balanceHits80Month = m; break; }
+      if (loan <= target) alreadyAt80 = true;
+      else {
+        let bal = loan;
+        const r = (rate / 100) / 12;
+        const extra = extraMonthly || 0;
+        for (let m = 1; m <= pi.months; m++) {
+          const interest = bal * r;
+          const due = pi.payment + extra;
+          if (due <= interest) break;
+          bal = bal - (due - interest);
+          if (bal <= target) { balanceHits80Month = m; break; }
+        }
       }
     }
     return {
-      price, down, loan, pi, monthlyTotal, missingHousing, cashToClose, missingCash, pointsCost,
+      price, down, loan, pi, monthlyTotal, missingHousing, missingForPayment, cashToClose, missingCash, pointsCost,
+      extraMonthly,
       aboveBaseline: loan != null && loan > CONFORMING_BASELINE_2026,
       baselineLimit: CONFORMING_BASELINE_2026,
       balanceHits80Month,
+      alreadyAt80,
       formula: 'Principal and interest use the standard fixed-payment formula. The monthly total adds tax, insurance, mortgage insurance, association fees, and flood insurance only when each of those is entered. Cash at closing adds the down payment, closing costs, prepaids, reserves, and points, then subtracts seller credits.',
     };
   }
@@ -226,5 +239,6 @@
     valueFromComps,
     netOperatingIncome,
     dealPayment,
+    entered,
   };
 });

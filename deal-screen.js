@@ -27,7 +27,7 @@
     const pi = result && result.pi;
     const headline = pi ? money(result.monthlyTotal != null ? result.monthlyTotal : pi.payment) : '—';
     const sentence = !pi
-      ? 'Type an interest rate to see a principal-and-interest payment. The rate is not filled in for you.'
+      ? ('Still needed before a payment can be shown: ' + ((result && result.missingForPayment) || ['an interest rate']).join(', ') + '.')
       : (result.monthlyTotal != null
         ? 'Estimate. This monthly number adds the housing lines you entered to principal and interest.'
         : 'Estimate. This is principal and interest only. ' + result.missingHousing.join(', ') + ' are not included until you enter them.');
@@ -40,9 +40,11 @@
     const limit = result.aboveBaseline
       ? 'This loan is above $' + result.baselineLimit.toLocaleString('en-US') + ', the 2026 baseline conforming limit for a one-unit home in most counties (FHFA, 25 November 2025). High-cost counties are higher. This is not a lookup of this county.'
       : '';
-    const eighty = result.balanceHits80Month
-      ? 'At the payment above, the balance reaches 80% of the price in month ' + result.balanceHits80Month + '. That is a planning figure from your inputs, not a lender cancellation date.'
-      : '';
+    const eighty = result.alreadyAt80
+      ? 'The loan already starts at or below 80% of the price.'
+      : (result.balanceHits80Month
+        ? 'The balance reaches 80% of the price in month ' + result.balanceHits80Month + (result.extraMonthly ? ', including the extra principal you entered' : '') + '. That is a planning figure from your inputs, not a lender cancellation date.'
+        : '');
     return '<div class="card" id="dealOut"><p class="small muted">Estimate</p><p class="deal-hero num" id="dealHeadline">' + headline + '</p><p>' + esc(sentence) + '</p>'
       + (pi ? '<div class="kv"><div><span>Principal and interest</span>' + money(pi.payment) + '</div><div><span>Total interest</span>' + money(pi.totalInterest) + '</div><div><span>Loan amount</span>' + money(result.loan) + '</div><div><span>Down payment</span>' + money(result.down) + '</div></div>' : '')
       + '<h3 style="margin-top:1rem">Cash you need at closing</h3><p class="deal-hero num" style="font-size:clamp(1.6rem,6vw,2.4rem)">' + cash + '</p><p class="small">' + esc(cashNote) + '</p>'
@@ -54,9 +56,12 @@
   function paymentForm(deal, result, presets) {
     const preset = (presets || []).find(p => p.id === deal.preset) || null;
     const buttons = (presets || []).map(p => '<button type="button" class="btn ghost sm' + (deal.preset === p.id ? ' on' : '') + '" data-preset="' + esc(p.id) + '">' + esc(p.label) + '</button>').join('');
-    const assessed = deal.assessedTotal > 0
-      ? 'Assessor record shows ' + money(deal.assessedTotal) + '. That is not used as the purchase price.'
-      : 'No assessed total on this parcel.';
+    const usedAssessed = deal.assessedTotal > 0 && deal.priceSource && String(deal.priceSource).indexOf('assessor') >= 0 && deal.price === deal.assessedTotal;
+    const assessed = !(deal.assessedTotal > 0)
+      ? 'No assessed total on this parcel.'
+      : (usedAssessed
+        ? 'The purchase price is the assessed total you copied (' + money(deal.assessedTotal) + ').'
+        : 'Assessor record shows ' + money(deal.assessedTotal) + '. That is not used as the purchase price.');
     const priceHint = deal.priceSource ? 'From: ' + deal.priceSource : 'You type the purchase price. A listing ask is filled in when the parcel has one.';
     return '<div class="deal-tabs" role="tablist">' + TABS.map(([id, label]) => '<button type="button" class="btn ghost sm' + (id === 'payment' ? ' on' : '') + '" data-dealtab="' + id + '">' + label + '</button>').join('') + '</div>'
       + '<div id="dealPanel">'
@@ -87,5 +92,14 @@
     return '<div class="deal-tabs" role="tablist">' + TABS.map(([id, label]) => '<button type="button" class="btn ghost sm' + (id === name ? ' on' : '') + '" data-dealtab="' + id + '">' + label + '</button>').join('') + '</div>'
       + '<div class="card"><h3>' + esc(TABS.find(([id]) => id === name)[1]) + '</h3><p>Not in this version. No numbers are filled in.</p></div>';
   }
-  return { TABS, paymentForm, otherTab, esc };
+  function syncDeal(deal, parcel) {
+    const next = Object.assign({}, deal);
+    next.assessedTotal = parcel && parcel.assessed_total || 0;
+    if (next.priceSource === 'Listing ask') {
+      if (parcel && parcel.listed && parcel.ask > 0) next.price = parcel.ask;
+      else { next.price = null; next.priceSource = ''; }
+    }
+    return next;
+  }
+  return { TABS, paymentForm, otherTab, esc, syncDeal };
 });
