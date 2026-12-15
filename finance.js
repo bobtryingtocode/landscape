@@ -79,11 +79,15 @@
     if (s === '' || s === '-' || s === '.' || s === '-.' || s === ',' || s === '-,') return null;
     const neg = s.startsWith('-');
     if (neg) s = s.slice(1);
-    s = s.replace(/,+$/, '');
-    if (s === '' || s === '.') return null;
     const lastComma = s.lastIndexOf(',');
     const lastDot = s.lastIndexOf('.');
-    if (lastComma >= 0 && lastDot >= 0) {
+    const trailingComma = /,+$/.test(s);
+    if (trailingComma && lastDot >= 0 && lastComma > lastDot) {
+      const body = s.replace(/,+$/, '');
+      const dotParts = body.split('.');
+      const groupedDots = dotParts.length > 1 && dotParts[0].length > 0 && dotParts.slice(1).every(part => /^\d{3}$/.test(part));
+      s = groupedDots ? body.replace(/\./g, '') : body.replace(/,/g, '');
+    } else if (lastComma >= 0 && lastDot >= 0) {
       if (lastComma > lastDot) s = s.replace(/\./g, '').replace(',', '.');
       else s = s.replace(/,/g, '');
     } else if (lastComma >= 0) {
