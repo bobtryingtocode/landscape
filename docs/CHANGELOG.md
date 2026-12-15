@@ -2,6 +2,25 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Cycle 2 — 15 December 2026
+
+**What shipped.** Four items from the open list. Prices, the records source, legal text, and the meaning of a credit were not changed.
+
+- Street lists, assessor cards, address lookups, and pasted listings pages are now limited per network, so the app is harder to use as a scraper. A normal New Hampshire pull, which looks up each card, still fits: that limit matches a full parcel list.
+- Before Find candidates runs, the screen says how many credits it will reserve, what your balance is, and the estimated records cost when the server has provided it. If the balance is short, Find stays off. Preview count stays free.
+- The deal score and the sell-likelihood score now live in one shared file, with tests on made-up parcels. A long hold is still described as a long hold, not a life stage.
+- A nationwide search that is still open after 15 minutes is marked "did not finish," and the credits it reserved come back. If the records source already finished, the results are saved instead. A refund that does not land is tried again. Recent searches show that status on the Data screen.
+
+**Follow-up.** The cycle 1 review fixes are on this branch too. A duplicate refund gives back only the extra bought credits that are still on the account, so money already spent stays spent, and the bought balance cannot sit above the total. A paid plan that already lost the duplicate rows is corrected too. Starting credits that were never written to the ledger stay bought credits, and credits already spent are not given back. Listings addresses are sent without IPv6 brackets and without using an IP as a TLS name. The database setup version moved forward so a database that already applied the previous setup still picks this up.
+
+**Follow-up on searches.** A nationwide search returns unused credits only after the result is saved. If that save loses to a failure, the whole reserve comes back. If the records source says it finished but the rows cannot be read, the search is marked failed and the reserve comes back.
+
+**What was tested.** 63 automated tests passed, including billing against Postgres. Syntax check passed. The app was opened at desktop and phone widths: the sample scores still load, and the nationwide form explains the reserve before anyone searches.
+
+**What is next.** Signing in and searching the US still wait on the production keys. After that, the next product gap is putting a source and a date on every number, and sold comps that come from a real source.
+
+**Decisions needed.** Same as cycle 1. Live keys and budget, which price table is official, whether to stay on the current records source, and approval of legal pages and the letter. The credit rule (one returned parcel versus one fully analyzed candidate) is also still yours to confirm.
+
 ## Cycle 1 — 15 December 2026
 
 **What exists.** A research app for parcels you add yourself or pull in New Hampshire, with deal and sell-likelihood scores, offer ideas, and a letter draft. Sign-in, credits, and Stripe are built. Nationwide records, sign-in email, and Claude are off in production until you set the keys. Stripe is in test mode, not live. The full map of screens and gaps is in `docs/STATE.md`.

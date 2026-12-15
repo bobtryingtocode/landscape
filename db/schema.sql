@@ -219,6 +219,33 @@ create index if not exists searches_user_status_idx on searches (user_id, status
 -- When a search finishes, one request claims it. updated_at lets a crashed claim be retried.
 alter table searches add column if not exists updated_at timestamptz not null default now();
 
+-- Public assessor and listings calls, counted per network address so a new server instance
+-- does not reset the limit. Old rows are deleted as new ones are written.
+create table if not exists rate_hits (
+  id bigserial primary key,
+  ip text not null,
+  action text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists rate_hits_ip_action_idx on rate_hits (ip, action, created_at desc);
+-- Admit a hit only while holding a lock for this network and action, so concurrent servers share one cap.
+create or replace function rate_hit(p_ip text, p_action text, p_max integer)
+returns table (ok boolean, retry integer) language plpgsql as $$
+declare n integer; oldest timestamptz;
+begin
+  perform pg_advisory_xact_lock(hashtext(p_ip || '|' || p_action));
+  delete from rate_hits where ip = p_ip and created_at < now() - interval '1 day';
+  select count(*)::int, min(created_at) into n, oldest
+    from rate_hits
+    where ip = p_ip and action = p_action and created_at > now() - interval '10 minutes';
+  if coalesce(n, 0) >= p_max then
+    return query select false, greatest(1, ceil(extract(epoch from (oldest + interval '10 minutes' - now())))::int);
+    return;
+  end if;
+  insert into rate_hits (ip, action) values (p_ip, p_action);
+  return query select true, 0;
+end $$;
+
 -- Schema version + small key/value store (budget alerts sent, etc.).
 create table if not exists meta (
   key text primary key,

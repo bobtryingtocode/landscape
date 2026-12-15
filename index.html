@@ -380,6 +380,8 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
     <div class="row"><div class="field"><label>Owner lives elsewhere</label><select id="n-abs"><option value="">Doesn't matter</option><option value="1">Absentee owners only (out of town or out of state)</option></select></div><div class="field"><label>How many candidates</label><select id="n-count"><option value="20">20 (20 credits)</option><option value="40">40 (40 credits)</option><option value="100">100 (100 credits)</option></select></div></div>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button class="btn ghost" id="previewNation">Preview count (free)</button><button class="btn" id="findNation">Find candidates</button></div>
     <div class="small" id="nationStatus" style="min-height:1.4em;margin-top:.4rem"></div>
+    <p class="small" id="nationCost" style="margin:.45rem 0 0"></p>
+    <div class="small" id="nationJobs" style="margin-top:.35rem"></div>
    </div>
    <div class="card glass glass-deep" style="margin-top:1rem" id="acctCard">
     <h2>Account &amp; credits</h2>
@@ -443,6 +445,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
 </nav>
 <div class="toast" id="toast"></div>
 
+<script src="scoring.js"></script>
 <script>
 (function(){
 'use strict';
@@ -460,61 +463,11 @@ const YEAR=new Date().getFullYear();
 const uid=()=>Math.random().toString(36).slice(2,9);
 
 /* ---------- SCORING ---------- */
-function marketValue(p){
- const s=S.search;const home=(p.sqft||0)>0;
- if(p.comp_ppsf&&home)return {v:p.comp_ppsf*p.sqft,basis:'your comp $/sq ft'};
- if(p.comp_ppa&&!home)return {v:p.comp_ppa*p.acres,basis:'your comp $/acre'};
- if(home&&s.ppsf)return {v:s.ppsf*p.sqft+(s.ppa?s.ppa*Math.max(0,(p.acres||0)-1)*0.4:0),basis:'town $/sq ft comp'};
- if(!home&&s.ppa&&p.acres)return {v:s.ppa*p.acres,basis:'town $/acre comp'};
- if(p.assessed_total)return {v:p.assessed_total*(s.ratio||1),basis:'assessed × ratio'};
- if(p.ask)return {v:p.ask,basis:'ask (no comp)'};
- return {v:0,basis:'unknown'};
-}
-function targetPrice(p){
- if(p.listed&&p.ask)return p.ask;
- return marketValue(p).v||p.assessed_total*(S.search.ratio||1)||0;
-}
-function dealScore(p){
- const s=S.search,w=S.weights,home=(p.sqft||0)>0;const mv=marketValue(p),price=targetPrice(p);const sub={},flags=[];
- if(price&&mv.v&&mv.basis!=='ask (no comp)'){const r=price/mv.v;sub.price=clamp(Math.round(r<=.8?100:r>=1.35?5:100-(r-.8)*173),5,100);if(r>1.1)flags.push('Ask is '+Math.round((r-1)*100)+'% above market estimate ('+mv.basis+')');if(p.assessed_total&&price<p.assessed_total)sub.price=clamp(sub.price+8,0,100);}
- else{sub.price=45;flags.push('No market comp — enter $/acre or $/sq ft on Search to rate price')}
- if(!home&&mv.basis==='assessed × ratio'&&p.acres>=1&&p.assessed_total/p.acres<15000){sub.price=45;flags.push('Assessed at '+fmt(p.assessed_total/p.acres)+'/acre — looks like current-use land, not market value. Enter a town $/acre comp on Search.')}
- if(s.budget&&price>s.budget){sub.price=Math.round(sub.price*.6);flags.push('Over your budget by '+fmt(price-s.budget))}
- let b=50;if(p.zoning==='res')b=90;else if(p.zoning==='agres')b=85;else if(p.zoning==='rural')b=75;else if(p.zoning==='com')b=30;else flags.push('Zoning unknown — verify with town');
- if(p.wetlands==='none')b+=10;else if(p.wetlands==='partial'){b-=25;flags.push('Partial wetlands mapped — verify buildable envelope')}else if(p.wetlands==='major'){b-=55;flags.push('Mostly wetland — likely unbuildable')}else{b-=10;flags.push('Wetlands unknown — check state GIS layer')}
- if(p.conservation==='easement'){b-=60;flags.push('Conservation easement — building likely prohibited')}else if(p.conservation==='currentuse'){b-=10;flags.push('Current use — land-use change tax (typically 10% of value) due on withdrawal')}
- if(home)b=Math.max(b,70);sub.build=clamp(b,0,100);
- const um={public:100,wellseptic:85,wellunk:50,none:15};sub.util=um[p.utilities]??40;if(!p.utilities)flags.push('Utilities unknown — perc test / hookup unverified');if(p.utilities==='wellunk'&&!home)flags.push('Septic untested — make offer contingent on perc test');
- const rm={paved:100,gravel:82,private:60,easement:35,landlocked:5};sub.access=rm[p.road]??40;if(p.road==='easement')flags.push('Easement-only access — title and maintenance risk');if(p.road==='landlocked')flags.push('Landlocked — no legal access without an easement');if(!p.road)flags.push('Road access unknown');
- let a=70;if(s.minac||s.maxac){const lo=s.minac||0,hi=s.maxac||1e9;if(p.acres>=lo&&p.acres<=hi)a=100;else{const d=p.acres<lo?(lo-p.acres)/Math.max(lo,.5):(p.acres-hi)/Math.max(hi,1);a=clamp(Math.round(100-d*120),15,100)}}
- if(home){if(s.beds&&p.beds<s.beds){a-=25;flags.push('Fewer bedrooms than you need')}if(s.sqft&&p.sqft<s.sqft){a-=20;flags.push('Smaller than your target size')}}
- sub.acres=clamp(a,0,100);
- const m=s.musts||[];if(m.includes('paved')&&p.road!=='paved')flags.push('Must-have missed: paved public road');if(m.includes('nowet')&&p.wetlands!=='none')flags.push('Must-have missed: no wetlands');if(m.includes('util')&&!['public','wellseptic'].includes(p.utilities))flags.push('Must-have missed: utilities');if(m.includes('res')&&!['res','agres'].includes(p.zoning))flags.push('Must-have missed: residential zoning');if(m.includes('private')&&(p.acres||0)<2)flags.push('Must-have missed: privacy (under 2 acres)');
- const tw=w.price+w.build+w.util+w.access+w.acres||100;
- const total=Math.round((sub.price*w.price+sub.build*w.build+sub.util*w.util+sub.access*w.access+sub.acres*w.acres)/tw);
- return {total,sub,flags,mv,price};
-}
-function sellScore(p){
- if(p.listed)return {total:100,why:['Already listed for sale']};
- let s=20;const why=[];const held=p.year_acquired?YEAR-p.year_acquired:null;const home=(p.sqft||0)>0;
- if(held!=null){if(held>=30){s+=25;why.push('Held '+held+' years — long hold on the public record')}else if(held>=15){s+=15;why.push('Held '+held+' years')}else if(held<3){s-=15;why.push('Bought recently — usually not a seller')}}
- else why.push('Acquisition year unknown');
- const absentee=typeof p.absentee==='boolean'?p.absentee:(p.owner_mail&&p.town&&!p.owner_mail.toLowerCase().includes(p.town.toLowerCase()));if(absentee){s+=20;why.push('Absentee owner (mails to '+p.owner_mail+')')}
- if(p.how_acquired==='inherit'){s+=20;why.push('Inherited — heirs frequently sell')}else if(p.how_acquired==='trust'){s+=12;why.push('Held in a trust on the deed')}else if(p.how_acquired==='family'){s+=8;why.push('Family transfer')}else if(p.how_acquired==='llc'){s+=15;why.push('LLC/investor owner — sells when the price works')}
- // Vacancy / use-today signals (explainable; never invent occupancy we did not observe)
- if(!home){s+=12;why.push('Vacant land (no building on record) — no one has to move')}
- else if(p.vacancy==='vacant'){s+=14;why.push('Marked vacant — lower attachment, often investor or estate inventory')}
- else if(p.vacancy==='occupied'){s-=6;why.push('Occupied home — seller must relocate or rent-back')}
- else why.push('Occupancy unknown — confirm vacancy before assuming a quick close');
- if(p.conservation==='currentuse'){s+=8;why.push('Current-use taxation — a sale or change of use can trigger a cash tax event')}
- if(p.conservation==='easement'){s-=10;why.push('Conservation easement — tiny buyer pool; often not a conventional sale')}
- if(!home&&(p.utilities==='none'||p.utilities==='wellunk')){s+=4;why.push('Unimproved utilities — typical holding/land-bank inventory')}
- const mv=marketValue(p).v;if(p.price_paid!=null&&mv&&p.price_paid<mv*.4){s+=10;why.push('Low cost basis — large equity, installment sale is attractive')}
- if(p.tax==='late'){s+=15;why.push('Tax delinquency — motivated or distressed')}
- if(p.acres>=5&&!home){s+=5;why.push('Large parcel — carrying cost and subdivision interest')}
- return {total:clamp(Math.round(s),0,100),why};
-}
-function score(p){const d=dealScore(p),sl=sellScore(p);return {d,sl,combo:Math.round(d.total*.6+sl.total*.4)}}
+function marketValue(p){return LandscapeScore.marketValue(p,S.search)}
+function targetPrice(p){return LandscapeScore.targetPrice(p,S.search)}
+function dealScore(p){return LandscapeScore.dealScore(p,S.search,S.weights)}
+function sellScore(p){return LandscapeScore.sellScore(p,S.search)}
+function score(p){return LandscapeScore.score(p,S.search,S.weights)}
 function verdict(t){return t>=80?'Strong deal':t>=65?'Good deal':t>=50?'Fair — negotiate':t>=35?'Weak':'Pass'}
 function col(t){return t>=65?'var(--pine)':t>=45?'var(--ochre)':'var(--alert)'}
 
@@ -670,7 +623,7 @@ $('#saveSearch').onclick=()=>{const n=id=>+($(id).value)||0;S.search={town:$('#f
 /* ---------- DATA ---------- */
 let editId=null;
 function fillForm(p){editId=p?p.id:null;const v=(id,x)=>$(id).value=(x==null?'':x);v('#a-addr',p?p.address:'');v('#a-town',p?p.town:S.search.town);$('#a-listed').value=p&&p.listed?'on':'off';v('#a-acres',p?p.acres:'');v('#a-ask',p?p.ask:'');v('#a-aland',p?p.assessed_land:'');v('#a-atotal',p?p.assessed_total:'');v('#a-sqft',p?p.sqft:'');v('#a-beds',p?p.beds:'');$('#a-zone').value=p?(p.zoning||''):'res';$('#a-wet').value=p?(p.wetlands||''):'';$('#a-util').value=p?(p.utilities||''):'';$('#a-road').value=p?(p.road||''):'';$('#a-cons').value=p?(p.conservation||'no'):'no';v('#a-dom',p?p.dom:'');v('#a-owner',p?p.owner:'');v('#a-mail',p?p.owner_mail:'');v('#a-year',p?p.year_acquired:'');v('#a-paid',p?p.price_paid:'');$('#a-how').value=p?(p.how_acquired||''):'';$('#a-tax').value=p?(p.tax||''):'';v('#a-notes',p?p.notes:'');$('#addOne').textContent=p?'Save changes':'Add property'}
-function fillData(){const st=S.settings;if(!$('#l-town').value)$('#l-town').value=S.search.town;if(!$('#l-state').value)$('#l-state').value=S.search.state;if(S.api)$('#l-api').value=S.api;$('#s-name').value=st.name;$('#s-brok').value=st.brok;$('#s-phone').value=st.phone;$('#s-email').value=st.email;$('#s-addr').value=st.addr;$('#s-client').value=st.client;$('#countTxt').textContent=S.parcels.length+' saved · '+S.shortlist.length+' shortlisted';if(!$('#a-town').value)$('#a-town').value=S.search.town}
+function fillData(){const st=S.settings;if(!$('#l-town').value)$('#l-town').value=S.search.town;if(!$('#l-state').value)$('#l-state').value=S.search.state;if(S.api)$('#l-api').value=S.api;$('#s-name').value=st.name;$('#s-brok').value=st.brok;$('#s-phone').value=st.phone;$('#s-email').value=st.email;$('#s-addr').value=st.addr;$('#s-client').value=st.client;$('#countTxt').textContent=S.parcels.length+' saved · '+S.shortlist.length+' shortlisted';if(!$('#a-town').value)$('#a-town').value=S.search.town;renderNationCost();loadJobs()}
 $('#addOne').onclick=()=>{const v=id=>$(id).value.trim(),n=id=>$(id).value===''?null:+$(id).value;if(!v('#a-addr')){toast('Address is required');return}
  const p={id:editId||uid(),address:v('#a-addr'),town:v('#a-town'),listed:$('#a-listed').value==='on',acres:n('#a-acres')||0,ask:n('#a-ask')||0,assessed_land:n('#a-aland')||0,assessed_total:n('#a-atotal')||n('#a-aland')||0,sqft:n('#a-sqft')||0,beds:n('#a-beds')||0,zoning:$('#a-zone').value,wetlands:$('#a-wet').value,utilities:$('#a-util').value,road:$('#a-road').value,conservation:$('#a-cons').value,dom:n('#a-dom')||0,owner:v('#a-owner'),owner_mail:v('#a-mail'),year_acquired:n('#a-year'),price_paid:n('#a-paid'),how_acquired:$('#a-how').value,tax:$('#a-tax').value,notes:v('#a-notes'),comp_ppa:0,comp_ppsf:0};
  const i=S.parcels.findIndex(x=>x.id===p.id);if(i>=0)S.parcels[i]=p;else S.parcels.push(p);save();toast(i>=0?'Saved':'Added');fillForm(null);go('results')};
@@ -967,7 +920,7 @@ async function handleAppUrl(url){
   if(/paid/.test(url)){const m=/session_id=([^&#]+)/.exec(url);if(m){confirmPaid(decodeURIComponent(m[1]));return}toast('Payment received — credits will show in a moment');setTimeout(renderAcct,2000);setTimeout(renderAcct,8000)}
 }
 let PRICING=null,ME=null;
-async function loadPricing(){try{PRICING=await api({action:'plans'});renderPricing()}catch(_){}}
+async function loadPricing(){try{PRICING=await api({action:'plans'});renderPricing()}catch(_){}renderNationCost()}
 function showPricing(){go('data');setTimeout(()=>{const el=$('#pricing');if(el)el.scrollIntoView({behavior:'smooth',block:'start'})},60)}
 function renderPricing(){const P=PRICING;if(!P||!P.editions)return;const $d=n=>'$'+(n%1?n.toFixed(2):n);const cur=ME&&!ME.owner?ME.plan:'free',rank=k=>{const e=P.editions.find(x=>x.sku===k);return e?e.rank:0};
  const packs=P.searches.map(p=>'<button class="btn ghost buy" data-sku="'+esc(p.sku)+'">'+p.credits+' parcels · '+$d(p.price)+'</button>').join('');
@@ -979,11 +932,11 @@ function renderPricing(){const P=PRICING;if(!P||!P.editions)return;const $d=n=>'
  const lp=$('#landPricing');if(lp){$('#landPacks').innerHTML=packs.replace(/btn ghost buy/g,'btn buy');$('#landTiers').innerHTML=tiers;lp.style.display=''}
  document.querySelectorAll('.buy').forEach(b=>b.onclick=()=>buy(b.dataset.sku))}
 async function openExternal(url){const B=CAP('Browser');if(NATIVE&&B){await B.open({url,presentationStyle:'popover'})}else location.href=url}
-async function renderAcct(){const inn=$('#acctIn'),out=$('#acctOut');syncSignInChrome();syncPaidGates();if(!SESSION){ME=null;inn.style.display='none';out.style.display='';cpill('Sign in to see credits','');$('#usageCard').style.display='none';renderPricing();return}
+async function renderAcct(){const inn=$('#acctIn'),out=$('#acctOut');syncSignInChrome();syncPaidGates();if(!SESSION){ME=null;inn.style.display='none';out.style.display='';cpill('Sign in to see credits','');$('#usageCard').style.display='none';renderPricing();renderNationCost();loadJobs();return}
  inn.style.display='';out.style.display='none';$('#acct-who').textContent=SESSION.email;
  try{const me=await api({action:'me'});ME=me;$('#acct-plan').textContent=me.owner?'Owner':me.plan==='free'?'Free — pay per search':me.plan_label;$('#acct-credits').textContent=me.owner?'Unlimited':me.credits;const pb=$('#acctPortal');pb.style.display=me.has_customer?'':'none';pb.textContent='Manage billing';
   const day=d=>new Date(d).toLocaleDateString('en-US',{month:'long',day:'numeric'});$('#acct-note').textContent=me.owner?'':me.payment_due?'Your last payment did not go through — open Manage billing to update your card.':me.cancel_at?'Your edition ends on '+day(me.cancel_at)+'. Credits you bought as one-time searches stay.':me.has_subscription&&me.renews_at?'Renews '+day(me.renews_at)+(me.purchased?' · '+me.purchased+' of your credits are from one-time searches and never expire':''):'';
-  cpill((me.owner?'Unlimited':me.credits)+' credits',me.credits>0||me.owner?'ok':'warn');renderPricing();if(me.owner){$('#usageCard').style.display='';loadUsage()}}
+  cpill((me.owner?'Unlimited':me.credits)+' credits',me.credits>0||me.owner?'ok':'warn');renderPricing();renderNationCost();loadJobs();if(me.owner){$('#usageCard').style.display='';loadUsage()}}
  catch(e){if(/sign in/i.test(e.message)){setSession(null);renderAcct();toast('Your session ended — sign in again');promptSignIn()}else $('#acctStatus').textContent=e.message}}
 function cpill(t,tone){const e=$('#creditPill');e.textContent=t;e.style.background=tone==='ok'?'#d9f2e1':tone==='warn'?'#fff0c2':'var(--line,#eee)'}
 async function sendLinkFrom(emailEl,hintEl,otpEl,codeEl){const email=(emailEl&&emailEl.value||'').trim();if(!email){toast('Enter your email');return}const btn=$('#acctSend');const landBtn=$('#landSend');if(btn)btn.disabled=true;if(landBtn)landBtn.disabled=true;
@@ -1014,8 +967,8 @@ function mergeNation(parcels,el){const have=new Map(S.parcels.map(p=>[normA(p.ad
  return {n,m}}
 async function previewNation(){if(!requireSession('Sign in to preview nationwide counts'))return;const q=nationParams();if(!q)return;const el=$('#nationStatus');el.textContent='Counting matches (free, about a minute)…';
  try{const j=await api(Object.assign({action:'preview'},q));if(j.notice&&!j.count){el.textContent=j.notice;return}el.textContent=(j.count!=null?j.count.toLocaleString()+' parcels match'+(j.basis?' ('+j.basis+')':''):'Count not available for this area')+'. Finding candidates will use '+q.count+' credits and return the first '+q.count+'.'}catch(e){el.textContent=e.message}}
-async function findNation(){if(!requireSession('Sign in to find nationwide candidates'))return;const q=nationParams();if(!q)return;const el=$('#nationStatus'),btn=$('#findNation');btn.disabled=true;
- try{el.textContent='Starting — '+q.count+' credits reserved…';const st=await api(Object.assign({action:'search_start'},q));localStorage.setItem('ls_job',st.job);await pollNation(st.job,el)}catch(e){el.textContent=e.message;if(/credits/i.test(e.message))showPricing()}finally{btn.disabled=false}}
+async function findNation(){if(!requireSession('Sign in to find nationwide candidates'))return;renderNationCost();if($('#findNation').disabled){toast('Not enough credits for this search');return}const q=nationParams();if(!q)return;if(ME&&!ME.owner&&ME.credits<q.count){renderNationCost();toast('Not enough credits for this search');return}const el=$('#nationStatus');nationBusy=true;renderNationCost();
+ try{el.textContent='Starting — '+q.count+' credits reserved…';const st=await api(Object.assign({action:'search_start'},q));localStorage.setItem('ls_job',st.job);await pollNation(st.job,el)}catch(e){el.textContent=e.message;if(/credits/i.test(e.message))showPricing()}finally{nationBusy=false;renderNationCost();loadJobs()}}
 async function pollNation(job,el){const t0=Date.now();while(true){const j=await api({action:'search_poll',job});
   if(j.status==='running'){const sec=Math.round((Date.now()-t0)/1000);el.textContent='Reading the county roll… '+sec+'s (usually 1–2 minutes)';await new Promise(r=>setTimeout(r,5000));continue}
   localStorage.removeItem('ls_job');const {n,m}=mergeNation(j.parcels||[],el);const q=S.search;if(!q.state&&j.parcels&&j.parcels[0]){q.state=j.parcels[0].state;if(!q.town&&$('#n-city').value.trim())q.town=$('#n-city').value.trim()}save();
@@ -1024,6 +977,10 @@ async function resumeJob(){const job=localStorage.getItem('ls_job');if(!job||!SE
 async function showCoverage(ev){ev.preventDefault();const out=$('#covOut');if(out.style.display!=='none'){out.style.display='none';return}out.style.display='';out.textContent='Loading…';
  try{const j=await api({action:'coverage'});const by={};for(const r of j.coverage){(by[r.state]=by[r.state]||[]).push(r)}const states=Object.keys(by).sort();
   out.innerHTML='<b>'+states.length+' states</b> — New Hampshire is free through the pull above.<br>'+states.map(st=>'<b>'+esc(st)+'</b>: '+by[st].map(r=>esc(r.counties)+(r.has_owner?'':' (no owner names)')+(r.has_mail?'':' (no mailing address)')).join('; ')).join('<br>')}catch(e){out.textContent=e.message}}
+let nationBusy=false;
+function renderNationCost(){const el=$('#nationCost'),btn=$('#findNation'),sel=$('#n-count');if(!el||!btn||!sel)return;const count=+sel.value||20;const cost=PRICING&&PRICING.data_cost;const dollars=cost?count*Number(cost.export_row)+Number(cost.run_overhead):null;const parts=['This search reserves '+count+' credits. You are charged one credit for each parcel that comes back; unused credits return.'];if(!SESSION)parts.push('Sign in to see your balance.');else if(ME&&ME.owner)parts.push('This owner account is not charged credits.');else if(ME)parts.push('Balance: '+ME.credits+' credits.');else parts.push('Balance is still loading.');if(dollars!=null)parts.push('Estimated records cost for this search: $'+dollars.toFixed(2)+'. That is what the records source charges Landscape, not an extra fee.');else parts.push('Estimated records cost is unavailable until the app can reach the server.');const short=!!(SESSION&&ME&&!ME.owner&&ME.credits<count);if(short)parts.push('Find stays off until the balance covers '+count+' credits.');el.textContent=parts.join(' ');btn.disabled=nationBusy||short}
+async function loadJobs(){const el=$('#nationJobs');if(!el)return;if(!SESSION){el.textContent='';return}try{const j=await api({action:'search_jobs'});if(j.credits!=null&&ME&&!ME.owner)ME.credits=j.credits;if(!j.jobs||!j.jobs.length){el.textContent='No nationwide searches yet.';renderNationCost();return}const label={failed:'Did not finish',done:'Finished',running:'Still running',settling:'Finishing'};el.innerHTML='<b>Recent searches</b>'+j.jobs.map(job=>'<div>'+esc(label[job.status]||job.status)+' · reserved '+job.reserved+', charged '+job.records+(job.notice?' · '+esc(job.notice):'')+'</div>').join('');renderNationCost()}catch(_){el.textContent=''}}
+$('#n-count').onchange=renderNationCost;
 $('#previewNation').onclick=previewNation;$('#covLink').onclick=showCoverage;
 
 async function loadHealth(){const el=$('#usageConn');if(!el)return;try{const u=apiUrl();if(!u)throw new Error('no server address');const hdr={};if(SESSION&&SESSION.token)hdr.Authorization='Bearer '+SESSION.token;const r=await fetch(u.replace(/\/landscape$/,'/health'),{headers:hdr});const h=await r.json();const c=h.connections||{};const dot=ok=>'<span style="color:'+(ok?'#1f7a3a':'#b00020')+'">&#9679;</span> ';
