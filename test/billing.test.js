@@ -122,7 +122,7 @@ test('billing', async t => {
     const r = await call({ action: 'plans' });
     assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '12');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '13');
   });
 
   await t.test('Google sign-in through Supabase opens a session and only offers providers that are switched on; an unverified or unknown token is refused', async () => {
@@ -411,7 +411,7 @@ test('billing', async t => {
     const idx = await L.q`select 1 as x from pg_indexes where indexname = 'credit_ledger_refund_once'`;
     assert.equal(idx.length, 1);
     const ver = await L.q`select value from meta where key = 'schema_version'`;
-    assert.equal(ver[0].value, '12');
+    assert.equal(ver[0].value, '13');
   });
 
   await t.test('a subscriber duplicate refund does not keep the extra bought credits', async () => {
@@ -506,6 +506,22 @@ test('billing', async t => {
     const prof = (await L.q`select credits, purchased from profiles where user_id = ${u}`)[0];
     assert.equal(prof.credits, 28);
     assert.equal(prof.purchased, 28);
+  });
+
+  await t.test('starting credits the customer already spent are not given back', async () => {
+    const email = 'free-spent@example.com';
+    await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.q`insert into credit_ledger (user_id, delta, reason, ref, from_purchased) values
+      (${u}, -10, 'nationwide_search', 'job/free-spent/1', 10),
+      (${u}, 125, 'plan:agent', 'sub:free-spent', 0)`;
+    await L.q`update profiles set plan = 'agent', credits = 125, purchased = 10 where user_id = ${u}`;
+    await L.q`update meta set value = '12' where key = 'schema_version'`;
+    L.resetSchemaForTests();
+    await L.q`select 1`;
+    const prof = (await L.q`select credits, purchased from profiles where user_id = ${u}`)[0];
+    assert.equal(prof.credits, 125);
+    assert.equal(prof.purchased, 0);
   });
 
   await t.test('a search that is still settling blocks another search', async () => {

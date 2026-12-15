@@ -144,24 +144,30 @@ begin
 
   -- Schema 9 deleted the extra refund rows and subtracted from_purchased, which
   -- those rows stored as 0, so a paid plan can still show too many bought credits.
-  -- Replay the ledger. Starting credits live on the profile and were not written
-  -- to the ledger; count those as bought, and do not drop them.
-  for u in select user_id, credits, purchased from profiles where plan <> 'free' loop
+  -- Replay the ledger. Starting credits were on the profile first, before any spend,
+  -- so they are applied before the rest of the ledger. A later grant would give back
+  -- credits the customer already spent.
+  for u in select user_id from profiles where plan <> 'free' loop
+    select p.credits, p.purchased into new_credits, new_purchased
+      from profiles p where p.user_id = u.user_id for update;
+    if new_credits is null then continue; end if;
     select coalesce(sum(delta), 0)::integer into ledger_sum from credit_ledger where user_id = u.user_id;
-    opening := greatest(0, u.credits - ledger_sum);
+    opening := greatest(0, new_credits - ledger_sum);
     if opening > 0 then
       insert into credit_ledger (user_id, delta, reason, ref, from_purchased)
         values (u.user_id, opening, 'starting_credits', '', opening);
     end if;
-    bal := 0;
-    pur := 0;
+    select coalesce(sum(delta), 0)::integer into opening
+      from credit_ledger where user_id = u.user_id and reason = 'starting_credits';
+    bal := opening;
+    pur := opening;
     for rowl in
       select id, delta, reason, ref, from_purchased
       from credit_ledger
-      where user_id = u.user_id
+      where user_id = u.user_id and reason <> 'starting_credits'
       order by id
     loop
-      if rowl.reason like 'pack:%' or rowl.reason = 'starting_credits' then
+      if rowl.reason like 'pack:%' then
         bal := bal + rowl.delta;
         pur := pur + greatest(rowl.delta, 0);
       elsif rowl.reason like 'refund%' then
@@ -184,8 +190,8 @@ begin
       end if;
       if pur < 0 then pur := 0; end if;
     end loop;
-    if pur > u.credits then pur := u.credits; end if;
-    if pur < u.purchased or (opening > 0 and pur > u.purchased and pur - u.purchased <= opening) then
+    if pur > new_credits then pur := new_credits; end if;
+    if pur < new_purchased or (opening > 0 and pur > new_purchased and pur - new_purchased <= opening) then
       update profiles set purchased = pur, updated_at = now() where user_id = u.user_id;
     end if;
   end loop;

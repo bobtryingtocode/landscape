@@ -16,7 +16,9 @@ Plain-language notes for the owner. Newest cycle at the top.
 
 **Follow-up on starting credits.** A new account can begin with credits that were never written to the ledger. Those still count as bought credits on a paid plan, including when an earlier repair had already removed them.
 
-**What was tested.** All 47 automated tests passed, including the billing suite against Postgres. `npm run check` syntax-checked the API. The two internal agent projects typechecked. The app was opened in a browser at desktop and phone widths. There is no separate eslint config in this repo.
+**Follow-up on starting credits.** Those opening credits are counted before later spends, so credits the customer already used are not given back as bought credits. The account is locked while that repair reads the balance.
+
+**What was tested.** All 48 automated tests passed, including the billing suite against Postgres. `npm run check` syntax-checked the API. The two internal agent projects typechecked. The app was opened in a browser at desktop and phone widths. There is no separate eslint config in this repo.
 
 **What is next.** The highest open item is a rate limit on the public assessor and listings actions. After that, show the credit cost before a nationwide search runs. Neither is possible for a paying customer until the production keys in decision D1 are set.
 
