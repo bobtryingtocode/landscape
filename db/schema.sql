@@ -86,6 +86,118 @@ create unique index if not exists credit_ledger_ref_unique on credit_ledger (ref
 create unique index if not exists credit_ledger_ref_billing_unique on credit_ledger (ref) where ref ~ '^(cs_|sub:|end:)';
 -- from_purchased: how much of a spend came out of bought credits, so a refund can put it back.
 alter table credit_ledger add column if not exists from_purchased integer not null default 0;
+-- A refund of the same search (or the same lookup) must land once. If an earlier race wrote
+-- two refunds, keep the first, take the extras back off the balance, then create the index.
+-- Skipping the index would leave schema_version ahead of the constraint.
+do $$
+declare
+  rec record; u record; rowl record;
+  spend_took integer; extra_bought integer; spent_after integer; unspent integer;
+  bal integer; pur integer; bought integer; took integer; opening integer;
+  new_credits integer; new_purchased integer; ledger_sum integer;
+begin
+  -- One migration at a time. A second instance waits, then sees the work already done.
+  perform pg_advisory_xact_lock(hashtext('landscape_refund_dedupe'));
+  for rec in
+    select user_id, ref,
+           (array_agg(id order by id))[1] as keep_id,
+           coalesce(sum(delta), 0) - (array_agg(delta order by id))[1] as extra_delta
+    from credit_ledger
+    where reason like 'refund%' and ref is not null and ref <> ''
+    group by user_id, ref
+    having count(*) > 1
+  loop
+    -- Refund rows did not record from_purchased. Each extra refund restored
+    -- least(its amount, the spend's bought-credit share) onto profiles.purchased.
+    select coalesce(sum(from_purchased), 0)::integer into spend_took
+      from credit_ledger
+      where user_id = rec.user_id and ref = rec.ref and delta < 0;
+    select coalesce(sum(least(delta, spend_took)), 0)::integer into extra_bought
+      from credit_ledger
+      where user_id = rec.user_id and ref = rec.ref and reason like 'refund%' and id <> rec.keep_id;
+    -- Bought credits the customer already spent are not still in purchased.
+    -- Only the extra that is still there comes off.
+    select coalesce(sum(from_purchased), 0)::integer into spent_after
+      from credit_ledger
+      where user_id = rec.user_id and delta < 0
+        and id > (
+          select max(id) from credit_ledger
+          where user_id = rec.user_id and ref = rec.ref and reason like 'refund%' and id <> rec.keep_id
+        );
+    unspent := greatest(0, extra_bought - spent_after);
+    select p.credits, p.purchased into bal, pur from profiles p where p.user_id = rec.user_id for update;
+    new_credits := greatest(0, coalesce(bal, 0) - rec.extra_delta);
+    new_purchased := least(greatest(0, coalesce(pur, 0) - unspent), new_credits);
+    update profiles
+      set credits = new_credits, purchased = new_purchased, updated_at = now()
+      where user_id = rec.user_id;
+    delete from credit_ledger
+      where user_id = rec.user_id and ref = rec.ref and reason like 'refund%' and id <> rec.keep_id;
+    select coalesce(sum(delta), 0)::integer into ledger_sum from credit_ledger where user_id = rec.user_id;
+    -- The extra credits were already used, so the balance stops at zero.
+    -- A repair row keeps the ledger equal to that zero balance.
+    if ledger_sum < 0 then
+      insert into credit_ledger (user_id, delta, reason, ref, from_purchased)
+        values (rec.user_id, -ledger_sum, 'balance_repair', '', 0);
+    end if;
+  end loop;
+
+  -- Schema 9 deleted the extra refund rows and subtracted from_purchased, which
+  -- those rows stored as 0, so a paid plan can still show too many bought credits.
+  -- Replay the ledger. Starting credits were on the profile first, before any spend,
+  -- so they are applied before the rest of the ledger. A later grant would give back
+  -- credits the customer already spent.
+  for u in select user_id from profiles where plan <> 'free' loop
+    select p.credits, p.purchased into new_credits, new_purchased
+      from profiles p where p.user_id = u.user_id for update;
+    if new_credits is null then continue; end if;
+    select coalesce(sum(delta), 0)::integer into ledger_sum from credit_ledger where user_id = u.user_id;
+    opening := greatest(0, new_credits - ledger_sum);
+    if opening > 0 then
+      insert into credit_ledger (user_id, delta, reason, ref, from_purchased)
+        values (u.user_id, opening, 'starting_credits', '', opening);
+    end if;
+    select coalesce(sum(delta), 0)::integer into opening
+      from credit_ledger where user_id = u.user_id and reason = 'starting_credits';
+    bal := opening;
+    pur := opening;
+    for rowl in
+      select id, delta, reason, ref, from_purchased
+      from credit_ledger
+      where user_id = u.user_id and reason <> 'starting_credits'
+      order by id
+    loop
+      if rowl.reason like 'pack:%' then
+        bal := bal + rowl.delta;
+        pur := pur + greatest(rowl.delta, 0);
+      elsif rowl.reason like 'refund%' then
+        select coalesce(sum(l.from_purchased), 0)::integer into spend_took
+          from credit_ledger l
+          where l.user_id = u.user_id and l.ref = rowl.ref and l.delta < 0 and l.id < rowl.id;
+        if rowl.from_purchased > 0 then
+          bought := least(rowl.from_purchased, greatest(rowl.delta, 0));
+        else
+          bought := least(greatest(rowl.delta, 0), spend_took);
+        end if;
+        bal := bal + rowl.delta;
+        pur := pur + bought;
+      elsif rowl.delta < 0 then
+        took := least(greatest(rowl.from_purchased, 0), greatest(pur, 0));
+        bal := bal + rowl.delta;
+        pur := pur - took;
+      else
+        bal := bal + rowl.delta;
+      end if;
+      if pur < 0 then pur := 0; end if;
+    end loop;
+    if pur > new_credits then pur := new_credits; end if;
+    if pur < new_purchased or (opening > 0 and pur > new_purchased and pur - new_purchased <= opening) then
+      update profiles set purchased = pur, updated_at = now() where user_id = u.user_id;
+    end if;
+  end loop;
+
+  execute $idx$create unique index if not exists credit_ledger_refund_once on credit_ledger (user_id, ref) where reason like 'refund%' and ref <> ''$idx$;
+end $$;
 
 -- A nationwide search is a background job: credits are reserved at start and settled when it finishes.
 create table if not exists searches (
@@ -104,6 +216,8 @@ create table if not exists searches (
   created_at timestamptz not null default now()
 );
 create index if not exists searches_user_status_idx on searches (user_id, status);
+-- When a search finishes, one request claims it. updated_at lets a crashed claim be retried.
+alter table searches add column if not exists updated_at timestamptz not null default now();
 
 -- Schema version + small key/value store (budget alerts sent, etc.).
 create table if not exists meta (
@@ -147,11 +261,11 @@ end $$;
 -- Add credits. A one-time search ('pack:...') adds bought credits; a refund puts back what the spend took, bought part first.
 create or replace function add_credits(p_user uuid, p_amount integer, p_reason text, p_ref text)
 returns table (ok boolean, credits integer) language plpgsql set search_path = public as $$
-declare bought integer := 0;
+declare bought integer := 0; ledger_id bigint;
 begin
   perform 1 from profiles p where p.user_id = p_user for update;
   begin
-    insert into credit_ledger (user_id, delta, reason, ref) values (p_user, p_amount, p_reason, p_ref);
+    insert into credit_ledger (user_id, delta, reason, ref) values (p_user, p_amount, p_reason, p_ref) returning id into ledger_id;
   exception when unique_violation then
     return query select false, (select p.credits from profiles p where p.user_id = p_user); return;
   end;
@@ -160,6 +274,7 @@ begin
   elsif p_reason like 'refund%' then
     select least(p_amount, coalesce(sum(l.from_purchased), 0))::integer into bought from credit_ledger l where l.user_id = p_user and l.ref = p_ref and l.delta < 0;
   end if;
+  update credit_ledger set from_purchased = coalesce(bought, 0) where id = ledger_id;
   update profiles set credits = profiles.credits + p_amount, purchased = profiles.purchased + coalesce(bought, 0), updated_at = now() where user_id = p_user;
   return query select true, (select p.credits from profiles p where p.user_id = p_user);
 end $$;

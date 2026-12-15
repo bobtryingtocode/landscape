@@ -1,0 +1,25 @@
+# Changelog
+
+Plain-language notes for the owner. Newest cycle at the top.
+
+## Cycle 1 — 15 December 2026
+
+**What exists.** A research app for parcels you add yourself or pull in New Hampshire, with deal and sell-likelihood scores, offer ideas, and a letter draft. Sign-in, credits, and Stripe are built. Nationwide records, sign-in email, and Claude are off in production until you set the keys. Stripe is in test mode, not live. The full map of screens and gaps is in `docs/STATE.md`.
+
+**Follow-up on review.** The refund lock is created even if an earlier double refund is already in the ledger (the extra is taken back off the balance, including bought credits on a paid plan). Bought credits the customer already spent are left alone, and the bought balance cannot end up higher than the total balance. A database that already deleted the duplicate rows still corrects a paid plan. Two servers applying that cleanup at once cannot both subtract the extra. A listings fetch connects to the address it already checked. An IPv6 address is sent without brackets, and an IP address is not used as a TLS name. A slow page is cut off while the body is still downloading. Two lookups in the same instant get separate refunds. A search that is still finishing counts as in progress. A New Hampshire map pull stores the state on each parcel so owner refresh can run.
+
+**What shipped.** Three safety fixes, no price changes and no new data source.
+
+- Pasting a listings link can no longer be aimed at a private or cloud-internal address. Redirects are checked too.
+- If two browsers finish the same nationwide search at once, unused credits come back once, not twice.
+- The owner connections panel shows up in the right place. Parcel text cannot inject HTML. The sample set is clearly made up and no longer hints at family status or "life stage." Leaving the state blank no longer silently means New Hampshire.
+
+**Follow-up on starting credits.** A new account can begin with credits that were never written to the ledger. Those still count as bought credits on a paid plan, including when an earlier repair had already removed them.
+
+**Follow-up on starting credits.** Those opening credits are counted before later spends, so credits the customer already used are not given back as bought credits. The account is locked while that repair reads the balance.
+
+**What was tested.** All 48 automated tests passed, including the billing suite against Postgres. `npm run check` syntax-checked the API. The two internal agent projects typechecked. The app was opened in a browser at desktop and phone widths. There is no separate eslint config in this repo.
+
+**What is next.** The highest open item is a rate limit on the public assessor and listings actions. After that, show the credit cost before a nationwide search runs. Neither is possible for a paying customer until the production keys in decision D1 are set.
+
+**Decisions needed.** `docs/DECISIONS.md`: turn on live keys and an Apify budget or stay dark; which price table is official; stay on the current records source or move to Regrid; approve legal pages and the letter. None of those were changed.
