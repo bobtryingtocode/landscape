@@ -92,7 +92,10 @@
     const compSqft = Number.isFinite(d.compSqft) ? d.compSqft : null;
     const subjectSqft = Number.isFinite(d.subjectSqft) ? d.subjectSqft : null;
     if (perSqft == null || compSqft == null || subjectSqft == null) {
-      return { adjusted: roundMoney(d.soldPrice), sizeAdjustment: null, formula: 'No size adjustment. The sold price stands. A size rate was not supplied.' };
+      const missingBits = [];
+      if (perSqft == null) missingBits.push('a size rate');
+      if (compSqft == null || subjectSqft == null) missingBits.push('square feet');
+      return { adjusted: roundMoney(d.soldPrice), sizeAdjustment: null, formula: 'No size adjustment. The sold price stands. Missing: ' + missingBits.join(' and ') + '.' };
     }
     const sizeAdjustment = roundMoney((subjectSqft - compSqft) * perSqft);
     return {
@@ -116,10 +119,10 @@
 
   function netOperatingIncome(input) {
     const d = input || {};
-    if (!Number.isFinite(d.rentAnnual)) return missing();
-    const vacancyRate = Number.isFinite(d.vacancyRate) ? d.vacancyRate : 0;
-    const operatingExpenses = Number.isFinite(d.operatingExpenses) ? d.operatingExpenses : 0;
-    if (vacancyRate < 0 || operatingExpenses < 0) return missing();
+    if (!Number.isFinite(d.rentAnnual) || !Number.isFinite(d.vacancyRate) || !Number.isFinite(d.operatingExpenses)) return missing();
+    if (d.vacancyRate < 0 || d.operatingExpenses < 0) return missing();
+    const vacancyRate = d.vacancyRate;
+    const operatingExpenses = d.operatingExpenses;
     const vacancyLoss = roundMoney(d.rentAnnual * vacancyRate);
     return {
       amount: roundMoney(d.rentAnnual - vacancyLoss - operatingExpenses),

@@ -43,6 +43,18 @@ test('zero rent is a zero net, not a made-up income', () => {
   const noi = finance.netOperatingIncome({ rentAnnual: 0, vacancyRate: 0.05, operatingExpenses: 0 });
   assert.equal(noi.amount, 0);
   assert.equal(finance.capRate(0, 240000).percent, 0);
+  assert.equal(finance.netOperatingIncome({ rentAnnual: 18000 }), null);
+  assert.equal(finance.netOperatingIncome({ rentAnnual: 18000, vacancyRate: 0.05 }), null);
+});
+
+test('a missing size says what is missing, and a supplied rate is not blamed', () => {
+  const noRate = finance.adjustComp({ soldPrice: 350000, compSqft: 1800, subjectSqft: 2000 });
+  assert.equal(noRate.adjusted, 350000);
+  assert.match(noRate.formula, /size rate/);
+  const noSize = finance.adjustComp({ soldPrice: 350000, perSqft: 50, compSqft: 1800 });
+  assert.equal(noSize.adjusted, 350000);
+  assert.match(noSize.formula, /square feet/);
+  assert.doesNotMatch(noSize.formula, /size rate was not supplied/);
 });
 
 test('one comp is the whole range, and no comps leave the value blank', () => {
