@@ -8,6 +8,10 @@ Landscape is a single-page web app for people researching land and homes, on the
 
 There is no separate frontend build. `index.html` is the app. `api/` is four Vercel functions. Postgres (Neon in production today; Supabase is also supported) holds accounts, sessions, credits, and search jobs.
 
+## Preview databases
+
+Supabase preview branching is off for `supabase-rose-compass` (15 December 2026). A Vercel preview uses the production Supabase environment variables, so a preview test writes real production data. Do not run a destructive migration, a reset, or a delete from a preview.
+
 ## Architecture
 
 ```
