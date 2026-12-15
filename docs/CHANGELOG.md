@@ -11,9 +11,9 @@ Plain-language notes for the owner. Newest cycle at the top.
 - The deal score and the sell-likelihood score now live in one shared file, with tests on made-up parcels. A long hold is still described as a long hold, not a life stage.
 - A nationwide search that is still open after 15 minutes is marked "did not finish," and the credits it reserved come back. If the records source already finished, the results are saved instead. A refund that does not land is tried again. Recent searches show that status on the Data screen.
 
-**Follow-up.** The cycle 1 review fixes are on this branch too: bought credits are taken back from a duplicate refund, that cleanup runs one server at a time, and a listings address is not sent with IPv6 brackets or as a TLS name. The database setup version moved forward so a database that already applied the previous setup still picks this up.
+**Follow-up.** The cycle 1 review fixes are on this branch too. A duplicate refund gives back only the extra bought credits that are still on the account, so money already spent stays spent, and the bought balance cannot sit above the total. A paid plan that already lost the duplicate rows is corrected too. Listings addresses are sent without IPv6 brackets and without using an IP as a TLS name. The database setup version moved forward so a database that already applied the previous setup still picks this up.
 
-**What was tested.** 56 automated tests passed, including billing against Postgres. Syntax check passed. The app was opened at desktop and phone widths: the sample scores still load, and the nationwide form explains the reserve before anyone searches.
+**What was tested.** 58 automated tests passed, including billing against Postgres. Syntax check passed. The app was opened at desktop and phone widths: the sample scores still load, and the nationwide form explains the reserve before anyone searches.
 
 **What is next.** Signing in and searching the US still wait on the production keys. After that, the next product gap is putting a source and a date on every number, and sold comps that come from a real source.
 
