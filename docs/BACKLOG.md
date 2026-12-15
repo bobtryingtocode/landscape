@@ -74,8 +74,8 @@ The same county search pays Apify again. Cache by parcel id and source date. Kee
 ### 14. Do-not-contact list and mail-merge — open
 Store opt-outs and a do-not-contact list that letters and exports always honor. CSV of recipients with the approved template. No phone or text. Template text waits on B4.
 
-### 15. Contact tracker and pipeline — open
-Identified, contacted, responded, meeting, offer, closed. On the device until there is an account store for it.
+### 15. Contact tracker and pipeline — partly done
+The stage list is on the device: Identified, Contacted, Responded, Meeting, Offer, Closed. You set the stage. There is still no contact log, and no account store for it.
 
 ### 16. Client profiles, shortlists, and a read-only share link — open
 Separate from the agent's own search. Branded report. Link expires and does not expose other clients.
