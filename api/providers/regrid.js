@@ -94,8 +94,6 @@ const ACTIVITY = {
   residential: [1000, 1100, 1200, 1300],
   commercial: [2000, 2100, 2200, 2300, 3000, 3100, 3120],
 };
-const OWNERSHIP = { individual: [1100], trust: [1200], company: [1500] };
-
 function buildQuery(q, limit) {
   const st = String(q.state || '').trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(st)) {
@@ -110,8 +108,8 @@ function buildQuery(q, limit) {
   else if (q.county) params.set('fields[county][ilike]', String(q.county).trim().replace(/\s+county$/i, ''));
   const use = ACTIVITY[q.land_use];
   if (use) params.set('fields[lbcs_activity][in]', JSON.stringify(use));
-  const who = q.owner_type && q.owner_type !== 'any' ? OWNERSHIP[q.owner_type] : null;
-  if (who) params.set('fields[lbcs_ownership][in]', JSON.stringify(who));
+  // Owner type stays local. Regrid's ownership codes mix "private" (1000) with
+  // persons (1100), and an empty server filter would be remembered.
   params.set('limit', String(limit));
   params.set('return_geometry', 'false');
   params.set('return_count', 'true');
@@ -148,20 +146,19 @@ function num(v) {
 }
 
 // Same recorded-name rules as the assessor cards. Nothing here is guessed from age or family status.
-function ownerFacts(owner, price, rawType, ownershipCode) {
+function ownerFacts(owner, price, rawType) {
   const raw = String(rawType || '').toLowerCase();
   const o = String(owner || '').toUpperCase();
-  const code = Number(ownershipCode);
   let how = '';
   if (/ESTATE|HEIRS|ADMINISTRATOR|EXECUTOR/.test(o)) how = 'inherit';
-  else if (code === 1200 || /trust/.test(raw) || /TRUST|TRUSTEE|REV TR|\bTR\b/.test(o)) how = 'trust';
-  else if (code === 1500 || /compan|corp|llc|business|organ/.test(raw) || /LLC|INC\b|CORP|\bLP\b|LTD|PROPERTIES|HOLDINGS|REALTY/.test(o)) how = 'llc';
+  else if (/trust/.test(raw) || /TRUST|TRUSTEE|REV TR|\bTR\b/.test(o)) how = 'trust';
+  else if (/compan|corp|llc|business|organ/.test(raw) || /LLC|INC\b|CORP|\bLP\b|LTD|PROPERTIES|HOLDINGS|REALTY/.test(o)) how = 'llc';
   else if (price === 0) how = 'family';
   else if (price > 0) how = 'purchase';
   let owner_type = '';
-  if (code === 1200 || /trust/.test(raw) || how === 'trust') owner_type = 'trust';
-  else if (code === 1500 || /compan|corp|llc|business|organ/.test(raw) || how === 'llc') owner_type = 'company';
-  else if (code === 1100 || code === 1000 || /indiv|person/.test(raw) || how === 'inherit' || how === 'family' || how === 'purchase' || o.trim()) owner_type = 'individual';
+  if (/trust/.test(raw) || how === 'trust') owner_type = 'trust';
+  else if (/compan|corp|llc|business|organ/.test(raw) || how === 'llc') owner_type = 'company';
+  else if (/indiv|person/.test(raw) || how === 'inherit' || how === 'family' || how === 'purchase' || o.trim()) owner_type = 'individual';
   return { owner_type, how_acquired: how };
 }
 
@@ -178,7 +175,7 @@ function mapFeature(feature, pulledAt) {
   const acres = num(f.ll_gisacre != null ? f.ll_gisacre : f.gisacre);
   const saleYear = f.saledate ? parseInt(String(f.saledate).slice(0, 4), 10) : null;
   const useDesc = [f.usedesc, f.usecode, f.lbcs_activity_desc, f.lbcs_function_desc, f.lbcs_structure_desc, f.lbcs_site_desc].filter(Boolean).join(' ');
-  const facts = ownerFacts(f.owner, num(f.saleprice), f.owntype || f.owner_type, f.lbcs_ownership);
+  const facts = ownerFacts(f.owner, num(f.saleprice), f.owntype || f.owner_type);
   const mailState = String(f.mail_state2 || '').toUpperCase();
   const siteState = String(f.state2 || '').toUpperCase();
   const mailCity = String(f.mail_city || '').toUpperCase();

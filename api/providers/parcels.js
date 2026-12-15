@@ -164,10 +164,10 @@ async function searchArea(q, limit, opts) {
       await release(settle, slot, 0, 0);
       return { fallback: true, reason: 'coverage' };
     }
-    // A full page that local filters cut short is not the whole answer. Do not
-    // remember it as "nothing matched"; county rolls can still apply the filters.
+    // A full page with no local matches is not "nothing in this area." County
+    // rolls can still apply the filters. Matches that did come back are kept.
     const dropped = parcels.length < fetchedRows.length;
-    if (filtered && dropped && fetched >= ask && parcels.length < limit) {
+    if (filtered && dropped && fetched >= ask && parcels.length === 0) {
       await release(settle, slot, fetched, cost);
       if (cache) await storeAll(cache, fetchedRows).catch(() => {});
       return { fallback: true, reason: 'filters', notice: regrid.fallbackNotice('filters') };
@@ -180,7 +180,10 @@ async function searchArea(q, limit, opts) {
     }
     const left = claim ? ask : remaining;
     const short = ask < limit ? `The Regrid trial has ${left} records left, so this search asked for ${ask}.` : null;
-    const notice = parcels.length ? short : 'Regrid returned parcels, and none matched those filters.';
+    const partial = filtered && dropped && fetched >= ask && parcels.length < limit
+      ? `Regrid returned ${parcels.length} matching record${parcels.length === 1 ? '' : 's'} from that page.`
+      : null;
+    const notice = [partial, parcels.length ? short : 'Regrid returned parcels, and none matched those filters.'].filter(Boolean).join(' ') || null;
     return { ok: true, parcels: parcels.map(toPublic), fetched, cost, cached: false, notice, usageId: slot.id };
   } finally {
     if (!slot.closed) await release(settle, slot, 0, 0).catch(() => {});
@@ -227,11 +230,13 @@ async function lookupAddress(address, opts) {
       return { fallback: true, reason: 'coverage' };
     }
     parcel.address_key = key;
-    if (cache) {
-      await cache.put(parcel);
-      await cache.put({ parcel_id: key, source: 'regrid', pulled_at: parcel.pulled_at, payload: { parcel }, parcel });
-    }
     await release(settle, slot, 1, costEach);
+    if (cache) {
+      try {
+        await cache.put(parcel);
+        await cache.put({ parcel_id: key, source: 'regrid', pulled_at: parcel.pulled_at, payload: { parcel }, parcel });
+      } catch (_) { /* the record was already counted */ }
+    }
     return { ok: true, parcel: toPublic(parcel), fetched: 1, cost: costEach, cached: false, usageId: slot.id };
   } finally {
     if (!slot.closed) await release(settle, slot, 0, 0).catch(() => {});

@@ -196,8 +196,7 @@ test('a vacant search asks Regrid for vacant land before the record limit', asyn
   const url = decodeURIComponent(regrid.buildQuery({ state: 'TX', city: 'Austin', land_use: 'vacant', owner_type: 'individual' }, 20));
   assert.match(url, /fields\[lbcs_activity\]\[in\]=/);
   assert.match(url, /9500/);
-  assert.match(url, /fields\[lbcs_ownership\]\[in\]=/);
-  assert.match(url, /1100/);
+  assert.doesNotMatch(url, /lbcs_ownership/);
   assert.match(url, /limit=20/);
 });
 
@@ -242,6 +241,37 @@ test('a full page that does not match the filters is not stored as an empty resu
   const second = await parcels.searchArea(q, 2, { token: 'secret-token', fetchImpl, cache });
   assert.equal(second.reason, 'filters');
   assert.equal(calls, 2);
+});
+
+test('matching records from a mixed page are kept', async () => {
+  const vacant = JSON.parse(JSON.stringify(feature));
+  const home = JSON.parse(JSON.stringify(feature));
+  home.properties.ll_uuid = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+  home.properties.fields.usedesc = 'SINGLE FAMILY';
+  home.properties.fields.yearbuilt = 1990;
+  const out = await parcels.searchArea({ state: 'TX', city: 'Austin', land_use: 'vacant' }, 2, {
+    token: 'secret-token',
+    fetchImpl: async () => ({ status: 200, json: async () => ({ parcels: { features: [vacant, home] } }) }),
+    cache: memoryCache(),
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.parcels.length, 1);
+  assert.match(out.parcels[0].land_use, /VACANT/);
+  assert.match(out.notice, /1 matching record/);
+});
+
+test('a lookup still counts the record when the cache write fails', async () => {
+  const settled = [];
+  const out = await parcels.lookupAddress('1 MAIN ST AUSTIN TX', {
+    token: 'secret-token',
+    fetchImpl: async () => ({ status: 200, json: async () => ({ parcels: { features: [feature] } }) }),
+    cache: { async get() { return null; }, async put() { throw new Error('cache down'); } },
+    claim: async () => ({ id: 4, allowed: 1 }),
+    settle: async (id, records, cost) => { settled.push({ id, records, cost }); },
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.parcel.owner, 'RECORD OWNER');
+  assert.deepEqual(settled, [{ id: 4, records: 1, cost: 0 }]);
 });
 
 test('a query that fails before Regrid answers gives the reservation back', async () => {
