@@ -31,6 +31,8 @@ test('this parcel stays blank until a budget is entered, and a blank extra line 
   assert.ok(open.missing.includes('Well'));
   const both = finance.buildBudget({ budget: '428,215', lines: [{ label: 'Well', amount: '8000,50' }] });
   assert.equal(both.total, 436215.5);
+  assert.equal(finance.entered('428215.50,'), 428215.5);
+  assert.equal(finance.entered('428,215.50,'), 428215.5);
 });
 
 test('the screen cites the survey and does not scale it to this house', () => {

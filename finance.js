@@ -142,6 +142,8 @@
     if (s === '' || s === '-' || s === '.' || s === '-.' || s === ',' || s === '-,') return null;
     const neg = s.startsWith('-');
     if (neg) s = s.slice(1);
+    s = s.replace(/,+$/, '');
+    if (s === '' || s === '.') return null;
     const lastComma = s.lastIndexOf(',');
     const lastDot = s.lastIndexOf('.');
     if (lastComma >= 0 && lastDot >= 0) {
