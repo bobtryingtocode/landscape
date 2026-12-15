@@ -11,6 +11,8 @@ Nationwide search, customer sign-in email, and Claude are off in production beca
 
 Needs the owner, in Vercel, without pasting secrets into chat or git: `APIFY_TOKEN`, `APIFY_MONTHLY_BUDGET_USD`, `NATIONWIDE_ENABLED=true` (production only, after the budget), `RESEND_API_KEY` and a verified `MAIL_FROM`, `ANTHROPIC_API_KEY` if briefs should work, and a decision to switch Stripe from test to live. Also enable at least one Supabase Auth provider if Google / GitHub / Apple sign-in should appear.
 
+Customer questions and email replies go to `rwish@datarevvy.com` (`SUPPORT_EMAIL`). That does not require a verified sending domain. `MAIL_FROM` still uses Resend's shared test sender until a domain is verified in Resend. Verifying `datarevvy.com` is only needed if the From line should be an address on that domain.
+
 This cycle will not spend money, create live prices, or turn nationwide on. `REGRID_API_KEY` is set in Vercel as a sandbox trial (2,000 records, limited counties, expires 14 January 2027). `REGRID_RECORD_LIMIT` defaults to 2000. Add `REGRID_USD_PER_RECORD` when you know the contract rate, and the five `STRIPE_PRICE_*` test Price ids before checkout can charge. Stripe stays in test mode.
 
 ### B4. Legal copy — blocked
