@@ -107,6 +107,17 @@ test('a payment stays blank until the rate is typed, and missing tax is not trea
   assert.equal(partial.aboveBaseline, false);
   assert.equal(partial.alreadyAt80, true);
   assert.equal(partial.balanceHits80Month, null);
+  assert.equal(finance.entered('$'), null);
+  assert.equal(finance.entered('%'), null);
+  assert.equal(finance.entered('0'), 0);
+  const zeroRate = finance.dealPayment({ price: 100000, downPercent: 20, years: 30, annualRatePercent: 0, taxAnnual: 0, insuranceMonthly: 0, mortgageInsuranceMonthly: 0, hoaMonthly: 0, floodMonthly: 0, closingCosts: 0, prepaids: 0, reserves: 0, sellerCredits: 0, points: 0 });
+  assert.equal(zeroRate.alreadyAt80, true);
+  const badRate = finance.dealPayment({ price: 100000, downPercent: 20, years: 30, annualRatePercent: -1 });
+  assert.equal(badRate.pi, null);
+  assert.ok(badRate.missingForPayment.includes('an interest rate of zero or more'));
+  const shortTerm = finance.dealPayment({ price: 100000, downPercent: 20, years: 0.01, annualRatePercent: 6.5 });
+  assert.equal(shortTerm.pi, null);
+  assert.ok(shortTerm.missingForPayment.some(item => item.indexOf('at least one month') >= 0));
   const typed = finance.dealPayment({ price: '$735,000', downPercent: '20%', years: 30, annualRatePercent: '6.5%', taxAnnual: 0, insuranceMonthly: 0, mortgageInsuranceMonthly: 0, hoaMonthly: 0, floodMonthly: 0, closingCosts: 0, prepaids: 0, reserves: 0, sellerCredits: 0, points: 0 });
   assert.equal(typed.price, 735000);
   assert.equal(typed.down, 147000);

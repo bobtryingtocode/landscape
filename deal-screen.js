@@ -72,7 +72,7 @@
       + field('deal-down', 'Down payment %', deal.downPercent, 'From the preset until you change it.')
       + field('deal-rate', 'Interest rate %', deal.annualRatePercent, 'You type this. Landscape does not store a market rate.')
       + field('deal-years', 'Years', deal.years, 'From the preset until you change it.')
-      + '</div><p class="small muted" style="margin-top:.6rem">' + esc(assessed) + '</p>'
+      + '</div><p class="small muted" id="dealAssessedNote" style="margin-top:.6rem">' + esc(assessed) + '</p>'
       + '<p class="small"><button type="button" class="btn ghost sm" id="dealUseAssessed">Use the assessed total as the price</button></p>'
       + '<details class="deal-more" style="margin-top:.8rem"><summary>Show all assumptions</summary><div class="deal-grid" style="margin-top:.7rem">'
       + field('deal-tax', 'Property tax per year', deal.taxAnnual, 'Source unavailable on this record. Enter the yearly tax, or 0.')
@@ -95,9 +95,13 @@
   function syncDeal(deal, parcel) {
     const next = Object.assign({}, deal);
     next.assessedTotal = parcel && parcel.assessed_total || 0;
+    const ask = parcel && parcel.listed && parcel.ask > 0 ? parcel.ask : null;
     if (next.priceSource === 'Listing ask') {
-      if (parcel && parcel.listed && parcel.ask > 0) next.price = parcel.ask;
+      if (ask != null) next.price = ask;
       else { next.price = null; next.priceSource = ''; }
+    } else if (!next.priceSource && next.price == null && ask != null) {
+      next.price = ask;
+      next.priceSource = 'Listing ask';
     }
     return next;
   }

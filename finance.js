@@ -145,7 +145,9 @@
   function entered(v) {
     if (v == null || v === '') return null;
     if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-    const n = Number(String(v).trim().replace(/[$,%\s]/g, ''));
+    const s = String(v).trim().replace(/[$,%\s]/g, '');
+    if (s === '' || s === '-' || s === '.' || s === '-.') return null;
+    const n = Number(s);
     return Number.isFinite(n) ? n : null;
   }
 
@@ -192,12 +194,14 @@
     const missingForPayment = [];
     if (price == null) missingForPayment.push('a purchase price');
     if (down == null) missingForPayment.push('a down payment');
-    if (rate == null) missingForPayment.push('an interest rate');
-    if (years == null || years <= 0) missingForPayment.push('a term in years');
+    if (rate == null || rate < 0) missingForPayment.push('an interest rate of zero or more');
+    const termMonths = years == null ? 0 : Math.round(years * 12);
+    if (years == null || years <= 0 || termMonths <= 0) missingForPayment.push('a term of at least one month');
+    if (pi == null && !missingForPayment.length) missingForPayment.push('a payment that can be calculated from these inputs');
     const extraMonthly = entered(d.extraMonthly);
     let balanceHits80Month = null;
     let alreadyAt80 = false;
-    if (pi && price > 0 && loan > 0 && rate > 0) {
+    if (pi && price > 0 && loan > 0 && rate != null && rate >= 0) {
       const target = price * 0.8;
       if (loan <= target) alreadyAt80 = true;
       else {
