@@ -90,9 +90,13 @@ alter table credit_ledger add column if not exists from_purchased integer not nu
 -- two refunds, keep the first, take the extras back off the balance, then create the index.
 -- Skipping the index would leave schema_version ahead of the constraint.
 do $$
-declare rec record; spend_took integer; extra_bought integer;
+declare
+  rec record; u record; rowl record;
+  spend_took integer; extra_bought integer; spent_after integer; unspent integer;
+  bal integer; pur integer; bought integer; took integer;
+  new_credits integer; new_purchased integer; ledger_sum integer;
 begin
-  -- One migration at a time. A second instance waits, then sees the duplicates already gone.
+  -- One migration at a time. A second instance waits, then sees the work already done.
   perform pg_advisory_xact_lock(hashtext('landscape_refund_dedupe'));
   for rec in
     select user_id, ref,
@@ -111,14 +115,74 @@ begin
     select coalesce(sum(least(delta, spend_took)), 0)::integer into extra_bought
       from credit_ledger
       where user_id = rec.user_id and ref = rec.ref and reason like 'refund%' and id <> rec.keep_id;
+    -- Bought credits the customer already spent are not still in purchased.
+    -- Only the extra that is still there comes off.
+    select coalesce(sum(from_purchased), 0)::integer into spent_after
+      from credit_ledger
+      where user_id = rec.user_id and delta < 0
+        and id > (
+          select max(id) from credit_ledger
+          where user_id = rec.user_id and ref = rec.ref and reason like 'refund%' and id <> rec.keep_id
+        );
+    unspent := greatest(0, extra_bought - spent_after);
+    select p.credits, p.purchased into bal, pur from profiles p where p.user_id = rec.user_id for update;
+    new_credits := greatest(0, coalesce(bal, 0) - rec.extra_delta);
+    new_purchased := least(greatest(0, coalesce(pur, 0) - unspent), new_credits);
     update profiles
-      set credits = greatest(0, credits - rec.extra_delta),
-          purchased = greatest(0, purchased - extra_bought),
-          updated_at = now()
+      set credits = new_credits, purchased = new_purchased, updated_at = now()
       where user_id = rec.user_id;
     delete from credit_ledger
       where user_id = rec.user_id and ref = rec.ref and reason like 'refund%' and id <> rec.keep_id;
+    select coalesce(sum(delta), 0)::integer into ledger_sum from credit_ledger where user_id = rec.user_id;
+    -- The extra credits were already used, so the balance stops at zero.
+    -- A repair row keeps the ledger equal to that zero balance.
+    if ledger_sum < 0 then
+      insert into credit_ledger (user_id, delta, reason, ref, from_purchased)
+        values (rec.user_id, -ledger_sum, 'balance_repair', '', 0);
+    end if;
   end loop;
+
+  -- Schema 9 deleted the extra refund rows and subtracted from_purchased, which
+  -- those rows stored as 0, so a paid plan can still show too many bought credits.
+  -- Replay the ledger and only lower purchased. Never raise it, and never above the balance.
+  for u in select user_id, credits, purchased from profiles where plan <> 'free' loop
+    bal := 0;
+    pur := 0;
+    for rowl in
+      select id, delta, reason, ref, from_purchased
+      from credit_ledger
+      where user_id = u.user_id
+      order by id
+    loop
+      if rowl.reason like 'pack:%' then
+        bal := bal + rowl.delta;
+        pur := pur + greatest(rowl.delta, 0);
+      elsif rowl.reason like 'refund%' then
+        select coalesce(sum(l.from_purchased), 0)::integer into spend_took
+          from credit_ledger l
+          where l.user_id = u.user_id and l.ref = rowl.ref and l.delta < 0 and l.id < rowl.id;
+        if rowl.from_purchased > 0 then
+          bought := least(rowl.from_purchased, greatest(rowl.delta, 0));
+        else
+          bought := least(greatest(rowl.delta, 0), spend_took);
+        end if;
+        bal := bal + rowl.delta;
+        pur := pur + bought;
+      elsif rowl.delta < 0 then
+        took := least(greatest(rowl.from_purchased, 0), greatest(pur, 0));
+        bal := bal + rowl.delta;
+        pur := pur - took;
+      else
+        bal := bal + rowl.delta;
+      end if;
+      if pur < 0 then pur := 0; end if;
+    end loop;
+    if pur > u.credits then pur := u.credits; end if;
+    if pur < u.purchased then
+      update profiles set purchased = pur, updated_at = now() where user_id = u.user_id;
+    end if;
+  end loop;
+
   execute $idx$create unique index if not exists credit_ledger_refund_once on credit_ledger (user_id, ref) where reason like 'refund%' and ref <> ''$idx$;
 end $$;
 
