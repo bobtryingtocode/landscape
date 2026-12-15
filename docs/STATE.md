@@ -4,7 +4,7 @@ Cycle 1 audit, 15 December 2026. This describes the repository as it is, checked
 
 ## What this is
 
-Landscape is a single-page web app for people researching land and homes, on the market and off. A buyer can score a parcel, see why, and draft an offer or a letter. An agent can switch into an agent voice for the same letter. Nationwide owner records are metered with credits and Stripe. New Hampshire parcel and assessor pulls do not use credits.
+Landscape is a single-page web app for people researching land and homes, on the market and off. A buyer can score a parcel, see why, draft an offer or a letter, and open Value on that parcel. Value shows a low, likely, and high figure only from sales the user types. The county or town roll already stored on the parcel is shown beside that range and is not treated as a sale. If the parcel has no sales typed in, the range stays blank and says the source is unavailable. This screen does not call Regrid, a listing site, or the county again. An agent can switch into an agent voice for the same letter. Nationwide owner records are metered with credits and Stripe. New Hampshire parcel and assessor pulls do not use credits.
 
 There is no separate frontend build. `index.html` is the app. `api/` is four Vercel functions. Postgres (Neon in production today; Supabase is also supported) holds accounts, sessions, credits, and search jobs.
 
@@ -55,7 +55,8 @@ The browser keeps the working set of parcels on the device. The server does not 
 | Start | Read the pitch, try the sample set, sign in (email code or OAuth buttons when providers are on), see prices | First view. Signed-in users can still open it. |
 | Search | Town, state, land vs home, budget, acreage, beds, size, must-haves, town comps, score weights | Weights always retotal 100. Comps are whatever the user types. There is no map and no saved named search. |
 | Parcels | Ranked cards, sort, on/off-market/shortlist filters, CSV export | Empty until the user adds data or loads the sample set. |
-| Parcel detail | Deal dial, sell-likelihood reasons, offer ideas, letter, Claude buttons, print | Opens from a card. Not in the tab bar. |
+| Parcel detail | Deal dial, sell-likelihood reasons, offer ideas, letter, Claude buttons, print, Value | Opens from a card. Not in the tab bar. |
+| Value | Low, likely, and high from sales you type. Assessed total and this parcel's own deed stay beside the range. | No sign-in and no credits. A blank range means no sale was typed. A Regrid line appears only when that record is already on the parcel. |
 | Compare | Table of the shortlist | Every saved parcel, not capped at 4. |
 | Data | Manual parcel form, NH live pull, nationwide search, account and pricing, CSV import, backup, name and brokerage for letters, owner usage panel | Nationwide controls lock until sign-in. |
 
