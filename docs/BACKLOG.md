@@ -20,7 +20,7 @@ Code charges Agent $25, Broker $50, Investor $75, plus a $25 / 100-parcel pack. 
 The brief names Regrid. The product reads county rolls through Apify and, in New Hampshire, GRANIT plus Vision. Switching providers changes cost, license, and what can be shown. Do not switch until the owner says so.
 
 ### B4. Legal copy — blocked
-Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app.
+Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app. The Costs screen says "Estimate" only. The draft sentence in `finance.js` (`DRAFT_DISCLAIMERS`), including "Get a contractor quote before you rely on them", stays hidden until the owner approves it.
 
 ---
 
@@ -56,6 +56,8 @@ Assessor URL is stored sometimes. Assessed value, sale, and score inputs should 
 
 ### 9. Sold comps are typed in by hand — open
 Fair value uses the user's `$/acre` or `$/sqft`. There is no sold-comp list with date, price, size, and distance. Add comps only from a real source, and show confidence as low when the only input is a typed ratio.
+
+Repair costs can be typed on the Costs screen. The only published dollar table on that screen is the NAHB 2024 national average for building a new home, labelled as an estimate and kept out of the repair total. There is still no repair price for an existing house. Do not invent one.
 
 ### 10. Usable area is a flag, not a measurement — open
 Wetlands, slope, setbacks, and easements are not measured. The build score already drops when wetlands are "major" or unknown. Next step is a real layer with a date, or an explicit "not measured" on the dial. Do not invent acreage.

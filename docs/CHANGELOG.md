@@ -2,6 +2,10 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Repair costs on a parcel — 15 December 2026
+
+Open any parcel and tap Costs. You type each repair and its amount. The total appears when every line has an amount, including zero. A blank line stays out of the total, and Landscape does not fill one in. The county roll and Regrid do not supply a repair price. Beside the list is the National Association of Home Builders 2024 national average for building a new single-family home, labelled as an estimate and as not a repair quote. Those figures are not added to your total. The draft legal sentence is still not shown.
+
 ## Cycle 1 — 15 December 2026
 
 **What exists.** A research app for parcels you add yourself or pull in New Hampshire, with deal and sell-likelihood scores, offer ideas, and a letter draft. Sign-in, credits, and Stripe are built. Nationwide records, sign-in email, and Claude are off in production until you set the keys. Stripe is in test mode, not live. The full map of screens and gaps is in `docs/STATE.md`.
