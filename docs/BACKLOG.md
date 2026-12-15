@@ -20,7 +20,7 @@ Code charges Agent $25, Broker $50, Investor $75, plus a $25 / 100-parcel pack. 
 The brief names Regrid. The product reads county rolls through Apify and, in New Hampshire, GRANIT plus Vision. Switching providers changes cost, license, and what can be shown. Do not switch until the owner says so.
 
 ### B4. Legal copy — blocked
-Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app.
+Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app. The Value screen says "Estimate" only. The draft sentence in `finance.js` (`DRAFT_DISCLAIMERS`), including "not an appraisal", stays hidden until the owner approves it.
 
 ---
 
@@ -55,7 +55,7 @@ The app can open the billing portal. There is no in-app receipt list. Acceptable
 Assessor URL is stored sometimes. Assessed value, sale, and score inputs should show where they came from and when. If a source was not called, say so. Never fill the gap with a guess.
 
 ### 9. Sold comps are typed in by hand — open
-Fair value uses the user's `$/acre` or `$/sqft`. There is no sold-comp list with date, price, size, and distance. Add comps only from a real source, and show confidence as low when the only input is a typed ratio.
+Value now keeps a list of sales you type: price, size, date, and distance. The range uses only those sales. A town `$/acre` or `$/sqft` still feeds the older score, and Value labels that figure as a rate, not a sale. No sold-listing feed is connected. Do not add one until the owner picks a provider.
 
 ### 10. Usable area is a flag, not a measurement — open
 Wetlands, slope, setbacks, and easements are not measured. The build score already drops when wetlands are "major" or unknown. Next step is a real layer with a date, or an explicit "not measured" on the dial. Do not invent acreage.

@@ -2,6 +2,10 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Value on a parcel — 15 December 2026
+
+Open any parcel and tap Value. You can type sales you already know, with a price, a size, a date, and a distance. The screen shows a low, a likely, and a high figure from those sales only. One sale makes the whole range. No sale leaves the range blank and says the source is unavailable. The assessed total and this parcel's own deed stay on the screen and are not counted as comps. A rate saved on Search is labeled as a rate, not a sale. Regrid is named only when that record is already on the parcel. This screen does not look up a new source, and it does not fetch a listing site. The draft legal sentence is still not shown.
+
 ## Cycle 1 — 15 December 2026
 
 **What exists.** A research app for parcels you add yourself or pull in New Hampshire, with deal and sell-likelihood scores, offer ideas, and a letter draft. Sign-in, credits, and Stripe are built. Nationwide records, sign-in email, and Claude are off in production until you set the keys. Stripe is in test mode, not live. The full map of screens and gaps is in `docs/STATE.md`.
