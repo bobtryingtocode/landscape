@@ -52,6 +52,9 @@ test('the service worker cache name changes when the app shell changes', () => {
   assert.match(html, /if\(!home&&p\.assessed_land\)return/);
   assert.doesNotMatch(html, /assessed_total:n\('#a-atotal'\)\|\|n\('#a-aland'\)/);
   assert.match(html, /LandscapeCompare\.money\(range\.likely\)/);
+  assert.match(html, /function assessedCite/);
+  assert.match(html, /Reference assessed land/);
+  assert.match(html, /Assessed land/);
   assert.doesNotMatch(html, /s\.held=LandscapeCompare/);
   assert.doesNotMatch(html, /S\.held=LandscapeCompare/);
   assert.match(html, /id="dValue"/);
