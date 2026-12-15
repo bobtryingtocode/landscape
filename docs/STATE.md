@@ -91,6 +91,10 @@ The sample set is labeled Demo on each card and the toast says the parcels, owne
 - Stripe checkout, upgrades, downgrades, failed renewal, cancel at period end, billing portal, webhook plus a catch-up when the app opens.
 - Owner usage panel: month spend, per-user estimates, plan limits. Cost is an estimate (`$0.02` export row, `$0.05` lookup, `$0.015` Claude), not an invoice from the vendor.
 - CSV import and export. PWA shell. Billing tests cover the paid path when `TEST_DATABASE_URL` points at Postgres.
+- Deal and sell-likelihood math lives in `scoring.js`. The page and `test/scoring.test.js` use the same functions. Fixtures are made-up parcels, not real records.
+- Before a nationwide search, the Data screen states how many credits it will reserve, the signed-in balance, and the estimated records cost when the server has sent that cost. Find stays off when the balance cannot cover the reserve. Preview stays free. One credit is still one parcel that comes back.
+- A nationwide search that is still running or finishing after 15 minutes is marked failed and reserved credits are returned, unless a refund for that search was already written. Recent searches are listed under the nationwide form.
+- Public street, parcel, address lookup, and listings calls are limited per network over 10 minutes (30, 180, 40, and 15). The count is kept in memory and, when Postgres is connected, in `rate_hits`, so a new server instance does not reset it.
 
 ## Fixed in cycle 1
 
@@ -101,11 +105,17 @@ The sample set is labeled Demo on each card and the toast says the parcels, owne
 5. **Sell-likelihood copy no longer says "life-stage."** A long hold is described as a long hold on the record. The sample set is labeled as made-up and does not use family-status notes or invented personal names. The letter template was not rewritten (see decisions).
 6. **A blank state is no longer treated as New Hampshire.** The live parcel map still only runs for NH, and it says so.
 
+## Fixed in cycle 2
+
+1. **Public pulls are rate limited** per network address: street lists 30, assessor cards 180, address lookups 40, listings pages 15, each per 10 minutes.
+2. **The nationwide form shows the reserve, the balance, and the records-cost estimate** before Find runs, and Find stays off when the balance is short.
+3. **Scores are a shared module** with fixture tests. The page no longer owns a private copy of the math.
+4. **A search that is still open after 15 minutes is marked failed** and reserved credits come back once. The recent-search list shows that status.
+
 ## What is still broken or unsafe
 
-1. **No rate limit on public assessor and listing actions.** Login codes are limited. `street`, `parcel`, `lookup`, and `listings` are not, beyond the private-address block on listings.
-2. **Database TLS is not verified for non-Neon hosts unless `DB_SSL_CA` is set.** Neon production verifies the certificate. A Supabase URL without `DB_SSL_CA` connects with `rejectUnauthorized: false`. Not urgent while production stays on Neon.
-3. **There is no eslint config.** `npm run check` syntax-checks the API with `node --check`. The agent packages typecheck with `tsc`. Scoring math is still inside the page, so it is not unit-tested directly. Billing, the listing guard, and the safety strings are tested.
+1. **Database TLS is not verified for non-Neon hosts unless `DB_SSL_CA` is set.** Neon production verifies the certificate. A Supabase URL without `DB_SSL_CA` connects with `rejectUnauthorized: false`. Not urgent while production stays on Neon.
+2. **There is no eslint config.** `npm run check` syntax-checks the API and the scoring module with `node --check`. The agent packages typecheck with `tsc`.
 
 ## What is missing against the brief
 
