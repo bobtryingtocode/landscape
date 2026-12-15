@@ -11,7 +11,7 @@ Nationwide search, customer sign-in email, and Claude are off in production beca
 
 Needs the owner, in Vercel, without pasting secrets into chat or git: `APIFY_TOKEN`, `APIFY_MONTHLY_BUDGET_USD`, `NATIONWIDE_ENABLED=true` (production only, after the budget), `RESEND_API_KEY` and a verified `MAIL_FROM`, `ANTHROPIC_API_KEY` if briefs should work, and a decision to switch Stripe from test to live. Also enable at least one Supabase Auth provider if Google / GitHub / Apple sign-in should appear.
 
-This cycle will not spend money, create live prices, or turn nationwide on. Add `REGRID_API_KEY`, `REGRID_MONTHLY_BUDGET_USD`, and `REGRID_USD_PER_RECORD` when you want Regrid to run. Add the five `STRIPE_PRICE_*` test Price ids before checkout can charge. Stripe stays in test mode.
+This cycle will not spend money, create live prices, or turn nationwide on. `REGRID_API_KEY` is set in Vercel as a sandbox trial (2,000 records, limited counties, expires 14 January 2027). `REGRID_RECORD_LIMIT` defaults to 2000. Add `REGRID_USD_PER_RECORD` when you know the contract rate, and the five `STRIPE_PRICE_*` test Price ids before checkout can charge. Stripe stays in test mode.
 
 ### B4. Legal copy — blocked
 Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app.
@@ -94,7 +94,7 @@ Monthly plans are $20 / $40 / $60. Packs are $5 / 20 and $10 / 40. The $25 / $50
 The owner confirmed the rule. The nationwide form says it before Find runs.
 
 ### Regrid is the primary nationwide source — done, cycle 3
-County rolls (Apify, and New Hampshire GRANIT / Vision) are the fallback. Regrid is off and labeled unavailable until `REGRID_API_KEY` and a monthly cap are set. Records are cached. Tests use fixtures and do not call Regrid.
+County rolls (Apify, and New Hampshire GRANIT / Vision) are the fallback when the sandbox does not cover the county, the 2,000-record trial is used up, or the token expires. Stored parcels are not fetched again. Tests use fixtures and do not call Regrid.
 
 ### Public assessor and listings calls are limited per network — done, cycle 2
 Street 30, parcel 180, lookup 40, listings 15, each per 10 minutes. Counted in memory and in `rate_hits` when Postgres is connected.

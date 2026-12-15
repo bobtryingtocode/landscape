@@ -159,7 +159,7 @@ function mapExportRow(d) {
     land_use: useDesc, use_code: d.property_class || '', is_home: !vacant, year_built: money(d.year_built), sqft: money(d.building_sqft), beds: money(d.bedrooms),
     year_acquired: saleYear && saleYear > 1800 ? saleYear : null, price_paid: salePrice,
     how_acquired: d.owner_type === 'trust' ? 'trust' : d.owner_type === 'company' ? 'llc' : howAcquired(d.owner_name, salePrice),
-    lat: d.latitude, lon: d.longitude, parcel_number: d.parcel_id || '', source: d.source_url || '', source_name: d.source || '',
+    lat: d.latitude, lon: d.longitude, parcel_number: d.parcel_id || '', source: d.source_url || '', source_name: d.source || 'County roll', pulled_at: new Date().toISOString().slice(0, 10),
     sales: (d.sale_history || []).map(s => ({ date: s.date, price: s.price, instrument: s.document })),
     notes: (d.field_notes || []).map(n => n.reason).filter(Boolean).slice(0, 3).join(' '),
   };
@@ -250,7 +250,8 @@ async function finishSucceeded(user, job, run) {
   const parcels = items.map(mapExportRow).filter(Boolean);
   const noticeItem = items.find(i => i.notice_type && i.notice);
   const charged = Math.min(job.reserved, parcels.length);
-  const noticeText = noticeItem ? noticeItem.notice : (parcels.length ? null : 'No parcels matched those filters in that area.');
+  const prior = job.params && job.params.fallback_notice;
+  const noticeText = [prior, noticeItem ? noticeItem.notice : (parcels.length ? null : 'No parcels matched those filters in that area.')].filter(Boolean).join(' ');
   const usageId = job.params && job.params.usage_id;
   if (usageId) await L.settleUsage(usageId, parcels.length * L.COST.export_row + L.COST.run_overhead, parcels.length).catch(() => {});
   // Save first. Unused credits are returned only after the result is stored, so a
@@ -571,7 +572,8 @@ module.exports = async (req, res) => {
         let via = null;
         if (L.env('REGRID_API_KEY')) {
           const spent = await L.regridSpend(month);
-          via = await parcelsApi.searchArea(b, count, { token: L.env('REGRID_API_KEY'), cache: parcelsApi.dbCache(L.q), monthSpend: spent.usd });
+          const used = await L.regridRecordsUsed();
+          via = await parcelsApi.searchArea(b, count, { token: L.env('REGRID_API_KEY'), cache: parcelsApi.dbCache(L.q), monthSpend: spent.usd, recordsUsed: used, recordLimit: L.regridRecordLimit() });
         }
         if (via && via.ok) {
           await L.guard(u, 'search', 0);
@@ -594,11 +596,11 @@ module.exports = async (req, res) => {
         try { run = await L.apifyStart(EXPORT_ACTOR, input, { timeout: 600, maxTotalChargeUsd: Math.round((count * EXPORT_COST + 0.1) * 100) / 100 }); }
         catch (e) { await refund(u, count, ref).catch(() => {}); throw e; }
         const usageId = await L.recordUsage(u, 'search', worst, count).catch(() => null);
-        const params = JSON.stringify({ state: b.state, county: b.county, city: b.city, zip: b.zip, land_use: b.land_use, absentee_only: !!b.absentee_only, owner_type: b.owner_type, min_value: b.min_value, max_value: b.max_value, fallback: via && via.reason || null });
-        const job = await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref, params) values (${u.id}, 'export', ${run.id}, ${run.defaultDatasetId}, 'running', ${count}, ${ref}, ${JSON.stringify({ ...JSON.parse(params), usage_id: usageId })}::jsonb) returning id`;
+        const fallback = via && via.reason && via.reason !== 'unset' ? (via.notice || 'County rolls were used instead.') : null;
+        const params = JSON.stringify({ state: b.state, county: b.county, city: b.city, zip: b.zip, land_use: b.land_use, absentee_only: !!b.absentee_only, owner_type: b.owner_type, min_value: b.min_value, max_value: b.max_value, fallback: via && via.reason || null, fallback_notice: fallback });
+        const job = await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref, notice, params) values (${u.id}, 'export', ${run.id}, ${run.defaultDatasetId}, 'running', ${count}, ${ref}, ${fallback}, ${JSON.stringify({ ...JSON.parse(params), usage_id: usageId })}::jsonb) returning id`;
         if (usageId) await L.q`update usage_events set job_id = ${job[0].id} where id = ${usageId}`.catch(() => {});
-        const fallback = via && via.reason && via.reason !== 'unset' ? 'Regrid did not return this area, so county rolls are being read instead.' : null;
-        return res.json({ job: job[0].id, status: 'running', notice: fallback });
+        return res.json({ job: job[0].id, status: 'running', notice: fallback, source: fallback ? 'county' : null });
       }
       case 'search_poll': {
         const u = await requireUser(req);
@@ -672,7 +674,8 @@ module.exports = async (req, res) => {
         if (L.env('REGRID_API_KEY')) {
           const month = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
           const spent = await L.regridSpend(month);
-          const hit = await parcelsApi.lookupAddress(addr, { token: L.env('REGRID_API_KEY'), cache: parcelsApi.dbCache(L.q), monthSpend: spent.usd });
+          const used = await L.regridRecordsUsed();
+          const hit = await parcelsApi.lookupAddress(addr, { token: L.env('REGRID_API_KEY'), cache: parcelsApi.dbCache(L.q), monthSpend: spent.usd, recordsUsed: used, recordLimit: L.regridRecordLimit() });
           if (hit.ok && hit.parcel) {
             await L.guard(u, 'lookup', 0);
             const ref = `lookup/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;

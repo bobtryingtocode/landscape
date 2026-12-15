@@ -9,9 +9,9 @@ Plain-language notes for the owner. Newest cycle at the top.
 - Monthly plans are $20, $40, and $60. One-time packs are $5 for 20 records and $10 for 40. The $25, $50, and $75 plans and the $25 / 100 pack are gone. Checkout uses test Price ids you set in the environment (`STRIPE_PRICE_AGENT` and the four others). The app will not create a Stripe price, and a live key is refused.
 - The monthly credit counts are a proposal (100, 240, and 400) in `BUNDLED_CREDITS` and in `docs/DECISIONS.md`. One line changes them when you pick different numbers.
 - One credit is one owner record that comes back. The nationwide form says that before Find runs.
-- When `REGRID_API_KEY` and a monthly cap are set, a nationwide search asks Regrid first and stores each parcel by id and pull date so the same search is not fetched again. Each field is labeled Regrid with that date. The data cost is written on the search. If Regrid is off, over the cap, or has no coverage, the existing county rolls are used. New Hampshire map and Vision cards stay as they are. Tests use a saved Regrid response and do not call Regrid.
+- When `REGRID_API_KEY` is set, a nationwide search asks Regrid first. The token in Vercel is a sandbox trial (2,000 records, a limited set of counties, expires 14 January 2027). The app stops before `REGRID_RECORD_LIMIT` (default 2,000), remembers a county the sandbox does not cover, and does not fetch a stored parcel again. A county outside the sandbox, a used-up trial, or an expired token uses county rolls, and the screen says so. Each Regrid field is labeled with the source and the pull date. Tests use a saved response and do not call Regrid. The token is not in git or in logs.
 
-**What was tested.** 68 automated tests passed, including billing against Postgres. Syntax check passed. The app was opened at desktop and phone widths.
+**What was tested.** 71 automated tests passed, including billing against Postgres. Syntax check passed. The app was opened at desktop and phone widths.
 
 **What is next.** Production keys and Stripe live mode are still yours (B1). Legal pages and the letter are still yours (B4). Confirm the monthly credit counts (D7) and the Regrid dollars per record (D8). The Vercel preview still fails before a build starts.
 

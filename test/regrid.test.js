@@ -69,6 +69,61 @@ test('a repeated Regrid filter reads the stored parcels and does not call Regrid
   delete process.env.REGRID_USD_PER_RECORD;
 });
 
+test('a county outside the sandbox is remembered and is not asked again', async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return { status: 403, json: async () => ({ error: 'county not covered by this token' }) };
+  };
+  const cache = memoryCache();
+  const q = { state: 'NH', city: 'Keene' };
+  const first = await parcels.searchArea(q, 5, { token: 'secret-token', fetchImpl, cache, recordsUsed: 0, recordLimit: 2000 });
+  assert.equal(first.reason, 'coverage');
+  assert.match(first.notice, /not covered by the Regrid sandbox/);
+  assert.equal(first.parcels, undefined);
+  const second = await parcels.searchArea(q, 5, { token: 'secret-token', fetchImpl, cache, recordsUsed: 0, recordLimit: 2000 });
+  assert.equal(second.cached, true);
+  assert.equal(calls, 1);
+});
+
+test('an expired trial and a full record cap fall back before another paid call', async () => {
+  const expired = await parcels.searchArea({ state: 'TX' }, 1, {
+    token: 'secret-token',
+    fetchImpl: async () => ({ status: 401, json: async () => ({ message: 'token expired' }) }),
+    cache: memoryCache(),
+    recordLimit: 2000,
+  });
+  assert.equal(expired.reason, 'expired');
+  assert.match(expired.notice, /expired/);
+  assert.doesNotMatch(expired.notice, /secret-token/);
+  let calls = 0;
+  const full = await parcels.searchArea({ state: 'TX', city: 'Austin' }, 20, {
+    token: 'secret-token',
+    fetchImpl: async () => { calls += 1; return { status: 200, json: async () => ({ parcels: { features: [] } }) }; },
+    cache: memoryCache(),
+    recordsUsed: 2000,
+    recordLimit: 2000,
+  });
+  assert.equal(full.reason, 'quota');
+  assert.match(full.notice, /record limit/);
+  assert.equal(calls, 0);
+});
+
+test('a search asks only for the records still left in the trial', async () => {
+  let asked = '';
+  const fetchImpl = async (url) => {
+    asked = String(url);
+    return { status: 200, json: async () => ({ parcels: { features: [feature] } }) };
+  };
+  const out = await parcels.searchArea({ state: 'TX', city: 'Austin', land_use: 'vacant' }, 20, {
+    token: 'secret-token', fetchImpl, cache: memoryCache(), recordsUsed: 1995, recordLimit: 2000,
+  });
+  assert.equal(out.ok, true);
+  assert.match(asked, /limit=5/);
+  assert.doesNotMatch(out.notice || '', /secret-token/);
+  assert.match(out.notice, /5/);
+});
+
 test('a Regrid error is a fallback, not a made-up parcel', async () => {
   process.env.REGRID_MONTHLY_BUDGET_USD = '10';
   process.env.REGRID_USD_PER_RECORD = '0.02';

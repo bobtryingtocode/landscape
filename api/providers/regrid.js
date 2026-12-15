@@ -17,10 +17,34 @@ function monthlyBudget() {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+function recordLimit() {
+  const raw = (process.env.REGRID_RECORD_LIMIT || '').trim();
+  const n = raw === '' ? 2000 : Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 2000;
+}
+
 function statusLabel() {
   if (!regridConfigured()) return 'Regrid is unavailable until REGRID_API_KEY is set. County rolls are used instead.';
-  if (!(monthlyBudget() > 0)) return 'Regrid is configured, and no monthly spend cap is set, so a live Regrid search will not run. County rolls are used instead.';
-  return 'Regrid is the records source when it has coverage. County rolls are the fallback.';
+  return `Regrid sandbox is on for a limited set of counties, up to ${recordLimit()} records. A county outside that sandbox, or a used-up or expired trial, uses county rolls.`;
+}
+
+function fallbackNotice(reason) {
+  if (reason === 'coverage') return 'This county is not covered by the Regrid sandbox. County rolls were used instead.';
+  if (reason === 'quota') return 'The Regrid trial record limit is reached. County rolls were used instead.';
+  if (reason === 'expired') return 'The Regrid trial has expired. County rolls were used instead.';
+  if (reason === 'cap') return 'The Regrid spend cap is reached. County rolls were used instead.';
+  if (reason === 'error') return 'Regrid did not answer. County rolls were used instead.';
+  return null;
+}
+
+function fallbackReason(status, body) {
+  const text = JSON.stringify(body || '').toLowerCase();
+  if (/expir/.test(text)) return 'expired';
+  if (/quota|too many|rate limit|record limit|usage limit|payment required/.test(text) || status === 402 || status === 429) return 'quota';
+  if (/not covered|not available|outside|sandbox|trial|forbidden|no access|unsupported/.test(text) || status === 401 || status === 403 || status === 404) return 'coverage';
+  if (status >= 400) return 'error';
+  if (body && (body.error || body.message) && !featuresOf(body).length) return 'coverage';
+  return null;
 }
 
 function addressKey(address, town, state) {
@@ -77,9 +101,7 @@ function featuresOf(body) {
 }
 
 function coverageMiss(status, body) {
-  if (status === 401 || status === 403 || status === 404) return true;
-  if (body && (body.error || body.message) && !featuresOf(body).length) return true;
-  return false;
+  return !!fallbackReason(status, body);
 }
 
 function field(value, source, pulledAt) {
@@ -150,12 +172,16 @@ async function request(url, { token, fetchImpl, timeoutMs = 20000 }) {
     const res = await fetchFn(u.toString(), { signal: ctrl.signal, headers: { Accept: 'application/json' } });
     const body = await res.json().catch(() => null);
     return { status: res.status, body };
+  } catch (e) {
+    const err = new Error(e && e.name === 'AbortError' ? 'Regrid took too long.' : 'Regrid did not answer.');
+    err.name = e && e.name === 'AbortError' ? 'AbortError' : 'Error';
+    throw err;
   } finally {
     clearTimeout(timer);
   }
 }
 
 module.exports = {
-  BASE, regridConfigured, unitCost, monthlyBudget, statusLabel, addressKey, queryKey,
-  buildQuery, buildAddress, featuresOf, coverageMiss, mapFeature, request,
+  BASE, regridConfigured, unitCost, monthlyBudget, recordLimit, statusLabel, fallbackNotice, fallbackReason,
+  addressKey, queryKey, buildQuery, buildAddress, featuresOf, coverageMiss, mapFeature, request,
 };

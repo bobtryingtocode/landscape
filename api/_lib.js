@@ -43,9 +43,13 @@ const limitsOf = user => LIMITS[planOf(user)];
 function pricing() {
   const row = ([sku, p]) => ({ sku, kind: p.kind, name: p.name, label: p.label, price: p.amount / 100, credits: p.credits, per_record: Math.round(p.amount / p.credits) / 100, ...(p.kind === 'plan' ? { rank: p.rank, limits: LIMITS[sku] } : {}) });
   const all = Object.entries(PLANS).map(row);
-  const regridOn = !!(env('REGRID_API_KEY')) && Number(env('REGRID_MONTHLY_BUDGET_USD') || 0) > 0;
+  const regridOn = !!env('REGRID_API_KEY');
   const regridRow = Number(env('REGRID_USD_PER_RECORD') || 0);
-  return { plans: all, searches: all.filter(p => p.kind === 'pack'), editions: all.filter(p => p.kind === 'plan'), free: { limits: LIMITS.free }, credit_rule: 'One credit is one owner record that comes back. A record that does not come back is not charged.', data_cost: { export_row: COST.export_row, run_overhead: COST.run_overhead, regrid_row: Number.isFinite(regridRow) && regridRow >= 0 ? regridRow : 0, provider: regridOn ? 'regrid' : 'county' }, regrid: { available: regridOn, label: regridOn ? 'Regrid is the records source when it has coverage. County rolls are the fallback.' : (env('REGRID_API_KEY') ? 'Regrid is configured, and no monthly spend cap is set, so a live Regrid search will not run. County rolls are used instead.' : 'Regrid is unavailable until REGRID_API_KEY is set. County rolls are used instead.') } };
+  const recordCap = (() => { const n = Number(env('REGRID_RECORD_LIMIT') || 2000); return Number.isFinite(n) && n > 0 ? Math.floor(n) : 2000; })();
+  const regridLabel = regridOn
+    ? `Regrid sandbox is on for a limited set of counties, up to ${recordCap} records. A county outside that sandbox, or a used-up or expired trial, uses county rolls.`
+    : 'Regrid is unavailable until REGRID_API_KEY is set. County rolls are used instead.';
+  return { plans: all, searches: all.filter(p => p.kind === 'pack'), editions: all.filter(p => p.kind === 'plan'), free: { limits: LIMITS.free }, credit_rule: 'One credit is one owner record that comes back. A record that does not come back is not charged.', data_cost: { export_row: COST.export_row, run_overhead: COST.run_overhead, regrid_row: Number.isFinite(regridRow) && regridRow >= 0 ? regridRow : 0, provider: regridOn ? 'regrid' : 'county' }, regrid: { available: regridOn, record_limit: recordCap, label: regridLabel } };
 }
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
@@ -377,13 +381,17 @@ function regridBudget() {
   const n = Number(env('REGRID_MONTHLY_BUDGET_USD'));
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
+function regridRecordLimit() {
+  const n = Number(env('REGRID_RECORD_LIMIT') || 2000);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 2000;
+}
 function nationwideEnabled() {
   const regrid = !!env('REGRID_API_KEY');
   const apify = !!env('APIFY_TOKEN');
   if (!regrid && !apify) return { ok: false, why: 'Neither REGRID_API_KEY nor APIFY_TOKEN is set for this environment.' };
   if (isProd() && env('NATIONWIDE_ENABLED') !== 'true') return { ok: false, why: 'Nationwide search is not switched on in production yet (set NATIONWIDE_ENABLED=true and a monthly budget).' };
   if (isProd() && !regrid && !(budgets().monthly > 0)) return { ok: false, why: 'Set APIFY_MONTHLY_BUDGET_USD before enabling nationwide search in production.' };
-  if (isProd() && regrid && !(regridBudget() > 0) && !apify) return { ok: false, why: 'Set REGRID_MONTHLY_BUDGET_USD before enabling nationwide search in production.' };
+  if (isProd() && regrid && !(regridRecordLimit() > 0) && !apify) return { ok: false, why: 'Set REGRID_RECORD_LIMIT before enabling nationwide search in production.' };
   return { ok: true };
 }
 async function spend(kind, sinceSql) {
@@ -398,6 +406,10 @@ async function recordsSpend(sinceSql) {
 async function regridSpend(sinceSql) {
   const rows = await q`select coalesce(sum(cost_usd), 0)::float as usd, count(*)::int as n from usage_events where created_at >= ${sinceSql}::timestamptz and kind = 'regrid'`;
   return rows[0];
+}
+async function regridRecordsUsed() {
+  const rows = await q`select coalesce(sum(records), 0)::int as n from usage_events where kind = 'regrid'`;
+  return rows[0].n;
 }
 const startOfMonth = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(); };
 const startOfDay = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString(); };
@@ -898,4 +910,4 @@ async function readListingBody(r, signal) {
   return buf;
 }
 
-module.exports = { PLANS, BUNDLED_CREDITS, PRICE_ENV, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, regridBudget, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, regridSpend, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };
+module.exports = { PLANS, BUNDLED_CREDITS, PRICE_ENV, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, regridBudget, regridRecordLimit, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, regridSpend, regridRecordsUsed, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };

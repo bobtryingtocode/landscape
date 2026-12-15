@@ -74,7 +74,7 @@ The $25 / $50 / $75 editions and the $25 / 100 pack are removed from the product
 ### D3. Records source
 **Status:** closed 15 December 2026. The owner approved Regrid as the primary nationwide source, with the current county rolls as fallback.
 
-Nationwide search asks Regrid when `REGRID_API_KEY` is set and `REGRID_MONTHLY_BUDGET_USD` is above zero. If the key is missing, the cap would be exceeded, or Regrid returns no coverage or an error, the search uses the existing Apify county-roll actors. New Hampshire GRANIT and Vision stay as the free local path.
+Nationwide search asks Regrid when `REGRID_API_KEY` is set. The key now in Vercel is a sandbox trial: it expires 14 January 2027, covers a limited set of counties (Regrid's plans page says 7), and allows 2,000 parcel records. `REGRID_RECORD_LIMIT` defaults to 2000. The app stops calling Regrid before that count, and a county outside the sandbox, a used-up trial, or an expired token falls back to the Apify county rolls. The screen says which source was used. New Hampshire GRANIT and Vision stay as the free local path. A dollar cap (`REGRID_MONTHLY_BUDGET_USD`) still applies when you set one. The token is not written to git or to logs.
 
 Each Regrid parcel is stored by parcel id and pull date in `parcel_cache`. The same filter is not sent to Regrid again. Geometry is not requested and not stored. Every mapped field carries source `Regrid` and the pull date. `usage_events` records kind `regrid` with `REGRID_USD_PER_RECORD` times the number of parcels fetched. That unit price is not published as a single retail number in the docs we read; it stays 0 until you set it. See D8.
 
