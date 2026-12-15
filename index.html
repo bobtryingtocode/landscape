@@ -126,7 +126,9 @@ label{display:block;font-size:.88rem;font-weight:500;color:var(--muted);margin-b
 .dial .center .num{font-size:4.2rem;line-height:1}
 /* Liquid landing (full-bleed first viewport) */
 body.landing-on{background:#1E3D2E;background-image:none}
-body.landing-on .top,body.landing-on .mnav,body.landing-on .wrap>section:not(#v-home){display:none!important}
+body.landing-on .top,body.landing-on .mnav,body.landing-on .wrap>section:not(#v-home),body.landing-on #supportLine{display:none!important}
+.liquid-questions{margin:1.1rem 0 0;color:rgba(245,248,245,.88)}
+.liquid-questions a{color:#fff}
 body.landing-on .wrap{max-width:none;padding:0;margin:0}
 #v-home.liquid.on{position:relative;min-height:100svh;overflow:hidden;display:grid;place-items:center;padding:calc(1.2rem + env(safe-area-inset-top)) 1.2rem calc(1.6rem + env(safe-area-inset-bottom))}
 .liquid-stage{position:absolute;inset:0;background:linear-gradient(155deg,#1E3D2E 0%,#2F5A45 38%,#5F8FA0 72%,#D7E4DC 100%);z-index:0}
@@ -267,6 +269,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
    <div id="landOtp" style="display:none"><div class="row"><div class="field"><label for="land-code">Code from the email</label><input id="land-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn primary" id="landVerify" type="button" style="width:100%">Sign in</button></div></div></div>
    <p class="small hint" id="landHint">Sign in to buy a one-time search or pick an edition. New Hampshire search, scoring, offers and letters are free.</p>
   </div>
+  <p class="small liquid-questions">Questions: <a id="landSupportMail" href="mailto:rwish@datarevvy.com">rwish@datarevvy.com</a></p>
   <div class="land-pricing" id="landPricing" style="display:none">
    <h2>Pricing</h2>
    <p class="small hint">One-time searches: pay once, 1 credit = 1 parcel with its owner record, credits never expire.</p>
@@ -923,7 +926,7 @@ async function handleAppUrl(url){
 let PRICING=null,ME=null;
 async function loadPricing(){try{PRICING=await api({action:'plans'});renderPricing()}catch(_){}renderNationCost()}
 function showPricing(){go('data');setTimeout(()=>{const el=$('#pricing');if(el)el.scrollIntoView({behavior:'smooth',block:'start'})},60)}
-function renderPricing(){const P=PRICING;if(!P||!P.editions)return;const mail=P.support_email||'rwish@datarevvy.com';const link=$('#supportMail');if(link){link.href='mailto:'+mail;link.textContent=mail}const $d=n=>'$'+(n%1?n.toFixed(2):n);const cur=ME&&!ME.owner?ME.plan:'free',rank=k=>{const e=P.editions.find(x=>x.sku===k);return e?e.rank:0};
+function renderPricing(){const P=PRICING;if(!P||!P.editions)return;const mail=P.support_email||'rwish@datarevvy.com';for(const id of ['supportMail','landSupportMail']){const link=$('#'+id);if(link){link.href='mailto:'+mail;link.textContent=mail}}const $d=n=>'$'+(n%1?n.toFixed(2):n);const cur=ME&&!ME.owner?ME.plan:'free',rank=k=>{const e=P.editions.find(x=>x.sku===k);return e?e.rank:0};
  const packs=P.searches.map(p=>'<button class="btn ghost buy" data-sku="'+esc(p.sku)+'">'+p.credits+' parcels · '+$d(p.price)+'</button>').join('');
  const blurb={agent:'For buyer\'s agents working a few towns.',broker:'For brokerages and teams prospecting every week.',investor:'For investors sweeping whole counties.'};
  const tiers=P.editions.map(e=>{const L=e.limits||{},is=cur===e.sku,keep=is&&ME&&ME.cancel_at,up=rank(e.sku)>rank(cur);

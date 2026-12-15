@@ -12,6 +12,9 @@ test('customer questions go to one support address, and the sending address stay
   const lib = fs.readFileSync(path.join(__dirname, '..', 'api', '_lib.js'), 'utf8');
   assert.match(html, /mailto:rwish@datarevvy.com/);
   assert.match(html, /id="supportMail"/);
+  assert.match(html, /id="landSupportMail"/);
+  assert.match(html, /body\.landing-on #supportLine\{display:none!important\}/);
+  assert.match(html, /\.liquid-questions a\{color:#fff\}/);
   assert.match(lib, /const SUPPORT_EMAIL = 'rwish@datarevvy.com'/);
   assert.match(lib, /reply_to: supportEmail\(\)/);
   assert.match(lib, /Landscape <onboarding@resend\.dev>/);

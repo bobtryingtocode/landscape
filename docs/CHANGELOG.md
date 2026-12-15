@@ -4,7 +4,7 @@ Plain-language notes for the owner. Newest cycle at the top.
 
 ## Support address — 15 December 2026
 
-Questions in the app, and the reply-to line on sign-in and budget emails, go to rwish@datarevvy.com. The address lives in one place (`SUPPORT_EMAIL`) so it can be changed later. The From line is unchanged, so Resend still sends from its shared test sender until a domain is verified.
+Questions in the app, and the reply-to line on sign-in and budget emails, go to rwish@datarevvy.com. The address lives in one place (`SUPPORT_EMAIL`) so it can be changed later. The From line is unchanged, so Resend still sends from its shared test sender until a domain is verified. On the dark start screen the address is light text inside that screen, so it stays readable.
 
 ## Cycle 3 — 15 December 2026
 
