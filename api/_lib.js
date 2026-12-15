@@ -130,6 +130,9 @@ async function userFromProfileRow(row) {
   return { id: row.user_id, email: row.email, plan };
 }
 
+// Landscape session tokens are opaque base64url; Supabase access tokens are JWTs (three dot-separated segments).
+const looksLikeJwt = t => /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(String(t || ''));
+
 async function userFromReq(req) {
   // Returns {id, email, plan}; plan feeds the per-plan limits.
   // Accepts either a Landscape session token (from email code or login_oauth exchange) or a live Supabase Auth
@@ -142,16 +145,25 @@ async function userFromReq(req) {
     q`update sessions set last_seen = now() where token_hash = ${sha256(token)}`.catch(() => {});
     return userFromProfileRow(rows[0]);
   }
-  // No Landscape session: treat the Bearer token as a Supabase Auth access token when Auth is configured.
+  // No Landscape session: only JWT-shaped bearers are tried against Supabase Auth (expired/opaque session
+  // tokens must not trigger an Auth round-trip).
+  if (!looksLikeJwt(token) || !supabaseAuthConfig().configured) return null;
   try {
     const body = await fetchSupabaseUser(token);
     if (!body) return null;
-    if (!(body.email_confirmed_at || body.confirmed_at)) return null;
+    if (!(body.email_confirmed_at || body.confirmed_at)) {
+      throw Object.assign(new Error('That account has no verified email address, so it cannot be used to sign in here.'), { status: 403 });
+    }
     const prof = await linkProfileFromSupabaseUser(body);
     const lapsed = !!(prof.stripe_subscription_id && prof.renews_at && new Date(prof.renews_at) < new Date() && (!prof.synced_at || (Date.now() - new Date(prof.synced_at).getTime()) > 60e3));
     return userFromProfileRow({ user_id: prof.user_id, email: prof.email, plan: prof.plan, lapsed });
-  } catch (_) {
-    return null;
+  } catch (e) {
+    const st = e && e.status;
+    // Invalid / rejected credentials → unauthenticated (caller maps null to 401).
+    if (st === 401) return null;
+    // Auth policy / validation and infrastructure failures must not look like "please sign in".
+    if (st) throw e;
+    throw Object.assign(e instanceof Error ? e : new Error(String(e && e.message || e)), { status: 502 });
   }
 }
 async function getProfile(user) {
@@ -235,18 +247,30 @@ async function getSupabaseAuthConfig() {
 
 async function fetchSupabaseUser(accessToken) {
   // Verify the access token with Supabase Auth. Returns the Auth user JSON, or null if Auth is not configured.
-  // Throws with .status 401 when the token is rejected.
+  // Throws with .status 401 when the token is rejected; 5xx-class statuses for Auth downtime / timeouts.
   const cfg = supabaseAuthConfig();
   if (!cfg.configured) return null;
   const token = String(accessToken || '').trim();
   if (!token || token.length < 20) throw Object.assign(new Error('Missing Supabase access token.'), { status: 400 });
-  const r = await fetch(`${cfg.url}/auth/v1/user`, {
-    headers: { Authorization: `Bearer ${token}`, apikey: cfg.anonKey },
-  });
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 5000);
+  let r;
+  try {
+    r = await fetch(`${cfg.url}/auth/v1/user`, {
+      headers: { Authorization: `Bearer ${token}`, apikey: cfg.anonKey },
+      signal: ac.signal,
+    });
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw Object.assign(new Error('Supabase Auth timed out.'), { status: 504 });
+    throw Object.assign(new Error(`Supabase Auth unreachable: ${String(e && e.message || e).slice(0, 160)}`), { status: 502 });
+  } finally {
+    clearTimeout(timer);
+  }
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
     const msg = body && (body.msg || body.error_description || body.error) || `Supabase Auth rejected the session (${r.status})`;
-    throw Object.assign(new Error(String(msg)), { status: 401 });
+    const status = (r.status === 401 || r.status === 403) ? 401 : (r.status >= 500 ? 502 : 401);
+    throw Object.assign(new Error(String(msg)), { status });
   }
   return body;
 }
@@ -299,8 +323,11 @@ async function ensureStripeCustomer(prof, user) {
   const metadata = { landscape_user_id: String(user.id) };
   if (prof.auth_user_id) metadata.auth_user_id = String(prof.auth_user_id);
   const made = await stripe('customers', { email: user.email, metadata });
-  await q`update profiles set stripe_customer_id = ${made.id}, updated_at = now() where user_id = ${user.id}`;
-  return made.id;
+  // Only claim the row when still null — a concurrent checkout may have linked a customer first.
+  const claimed = await q`update profiles set stripe_customer_id = ${made.id}, updated_at = now() where user_id = ${user.id} and stripe_customer_id is null returning stripe_customer_id`;
+  if (claimed[0] && claimed[0].stripe_customer_id) return claimed[0].stripe_customer_id;
+  const again = await q`select stripe_customer_id from profiles where user_id = ${user.id}`;
+  return (again[0] && again[0].stripe_customer_id) || made.id;
 }
 
 // Sign-in code: 6 digits, 10 minutes, 5 tries, at most 5 codes per address per hour.
