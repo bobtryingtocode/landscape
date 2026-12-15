@@ -209,23 +209,30 @@ async function checkout(user, sku, origin, native) {
   if (plan.kind === 'plan' && prof.stripe_subscription_id) return changePlan(user, prof, sku);
   const price = await L.ensurePrice(sku);
   const base = baseUrl(origin), tail = native ? '&native=1' : '';
+  // Tie the Checkout (and its Stripe Customer) to both Landscape user_id and Supabase auth.users id when present.
+  const meta = { user_id: user.id, sku, credits: String(plan.credits) };
+  if (prof.auth_user_id) meta.auth_user_id = String(prof.auth_user_id);
   const body = {
     mode: plan.kind === 'plan' ? 'subscription' : 'payment',
     success_url: `${base}/?paid=${sku}&session_id={CHECKOUT_SESSION_ID}${tail}`, cancel_url: `${base}/?canceled=1${tail}`,
-    client_reference_id: user.id, metadata: { user_id: user.id, sku, credits: plan.credits },
+    client_reference_id: user.id, metadata: meta,
     line_items: { 0: { quantity: 1, price } },
     allow_promotion_codes: 'true',
   };
-  if (plan.kind === 'plan') body.subscription_data = { metadata: { user_id: user.id, sku } };
-  else { body.payment_intent_data = { metadata: { user_id: user.id, sku } }; }
-  const withCustomer = c => Object.assign({}, body, c ? { customer: c } : Object.assign({ customer_email: user.email }, plan.kind === 'pack' ? { customer_creation: 'always' } : {}));
+  if (plan.kind === 'plan') body.subscription_data = { metadata: Object.assign({}, meta) };
+  else { body.payment_intent_data = { metadata: Object.assign({}, meta) }; }
+  const withCustomer = c => Object.assign({}, body, { customer: c });
   let s;
-  try { s = await L.stripe('checkout/sessions', withCustomer(prof.stripe_customer_id)); }
-  catch (e) {
+  try {
+    const customer = await L.ensureStripeCustomer(prof, user);
+    s = await L.stripe('checkout/sessions', withCustomer(customer));
+  } catch (e) {
     // A customer id saved under the other Stripe mode (test vs live) does not exist here: start fresh.
     if (!(prof.stripe_customer_id && e.stripe && e.stripe.code === 'resource_missing')) throw e;
     await L.q`update profiles set stripe_customer_id = null where user_id = ${user.id}`;
-    s = await L.stripe('checkout/sessions', withCustomer(null));
+    prof = await L.getProfile(user);
+    const customer = await L.ensureStripeCustomer(prof, user);
+    s = await L.stripe('checkout/sessions', withCustomer(customer));
   }
   await L.rememberCheckout(user.id, s.id).catch(() => {});
   return { url: s.url };
@@ -238,16 +245,17 @@ async function changePlan(user, prof, sku) {
   const per = L.subPeriod(sub), current = L.skuOfPrice(per.price) || prof.plan;
   if (['canceled', 'unpaid', 'incomplete_expired'].includes(sub.status)) { await L.syncSubscription(user.id, sub); throw Object.assign(new Error('Your last subscription has ended — choose the edition again to start a new one.'), { status: 409 }); }
   if (current === sku && !sub.cancel_at_period_end) throw Object.assign(new Error(`You are already on the ${target.label}.`), { status: 400 });
-  if (sub.status !== 'active' && sub.status !== 'trialing') throw Object.assign(new Error('Your last payment did not go through. Open "Manage subscription" to update your card, then change edition.'), { status: 402 });
+  if (sub.status !== 'active' && sub.status !== 'trialing') throw Object.assign(new Error('Your last payment did not go through. Open "Manage billing" to update your card, then change edition.'), { status: 402 });
   const price = await L.ensurePrice(sku);
   const up = (target.rank || 0) > ((L.PLANS[current] && L.PLANS[current].rank) || 0);
-  const body = { items: { 0: { id: per.item, price } }, metadata: { user_id: user.id, sku }, cancel_at_period_end: 'false' };
+  const subMeta = { user_id: user.id, sku }; if (prof.auth_user_id) subMeta.auth_user_id = String(prof.auth_user_id);
+  const body = { items: { 0: { id: per.item, price } }, metadata: subMeta, cancel_at_period_end: 'false' };
   if (current === sku) { delete body.items; }                       // same edition, just undo a pending cancellation
   else if (up) Object.assign(body, { proration_behavior: 'always_invoice', billing_cycle_anchor: 'now', payment_behavior: 'error_if_incomplete' });
   else body.proration_behavior = 'none';
   let updated;
   try { updated = await L.stripe(`subscriptions/${sub.id}`, body); }
-  catch (e) { if (e.stripe && (e.stripe.type === 'card_error' || e.stripeStatus === 402)) throw Object.assign(new Error('Your card was declined for the upgrade. Open "Manage subscription" to update it, then try again.'), { status: 402 }); throw e; }
+  catch (e) { if (e.stripe && (e.stripe.type === 'card_error' || e.stripeStatus === 402)) throw Object.assign(new Error('Your card was declined for the upgrade. Open "Manage billing" to update it, then try again.'), { status: 402 }); throw e; }
   await L.syncSubscription(user.id, updated);
   const me = L.publicProfile(await L.getProfile(user), user);
   const message = current === sku ? `Your ${target.label} will keep renewing.` : up ? `You are now on the ${target.label} — ${target.credits} credits are ready.` : `Switched to the ${target.label}. You keep this month's credits; the new price starts at your next renewal.`;

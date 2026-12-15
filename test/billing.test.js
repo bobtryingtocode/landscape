@@ -13,7 +13,7 @@ for (const k of ['POSTGRES_URL', 'DATABASE_URL', 'POSTGRES_URL_NON_POOLING', 'DA
 Object.assign(process.env, { SUPABASE_DB_URL: DB, STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', OWNER_EMAILS: 'owner@example.com', APP_URL: 'https://app.test', ANTHROPIC_API_KEY: 'sk-ant-fake', SUPABASE_URL: 'https://auth.test', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', FREE_CREDITS: '' });
 
 // ---------- stand-in for Stripe ----------
-const S = { prices: [], sessions: {}, subs: {}, invoices: {}, calls: [], n: 0, failNext: null };
+const S = { prices: [], sessions: {}, subs: {}, invoices: {}, customers: {}, calls: [], n: 0, failNext: null };
 const invoice = status => { const i = { id: `in_test_${++S.n}`, status }; S.invoices[i.id] = i; return i.id; };
 const id = p => `${p}_test_${++S.n}`;
 function unform(body) {
@@ -29,6 +29,10 @@ function stripeApi(method, path, q, body) {
   if (S.failNext) { const f = S.failNext; S.failNext = null; return [f.status, { error: f.error }]; }
   if (path === 'prices' && method === 'GET') return [200, { data: S.prices.filter(p => p.lookup_key === q.get('lookup_keys[0]')) }];
   if (path === 'prices' && method === 'POST') { const p = { id: id('price'), lookup_key: body.lookup_key, unit_amount: +body.unit_amount, recurring: body.recurring || null, metadata: body.metadata || {} }; S.prices.push(p); return [200, p]; }
+  if (path === 'customers' && method === 'POST') {
+    const c = { id: id('cus'), email: body.email, metadata: body.metadata || {} };
+    S.customers[c.id] = c; return [200, c];
+  }
   if (path === 'checkout/sessions' && method === 'POST') {
     if (body.customer && !/^cus_test_/.test(body.customer)) return [404, { error: { code: 'resource_missing', message: 'No such customer' } }];
     const s = { id: id('cs'), url: 'https://checkout.test/pay', mode: body.mode, status: 'open', payment_status: 'unpaid', created: Math.floor(Date.now() / 1000), metadata: body.metadata, client_reference_id: body.client_reference_id, customer: body.customer || null, subscription: null, _price: body.line_items[0].price, _sub_meta: body.subscription_data && body.subscription_data.metadata, _success: body.success_url };
@@ -243,12 +247,37 @@ test('billing', async t => {
     const again = await call({ action: 'checkout', sku: 'agent' }, alice); assert.equal(again.body.url, 'https://checkout.test/pay');
   });
 
-  await t.test('manage-subscription works even if the Stripe portal was never set up; a stale customer id starts clean', async () => {
+  await t.test('manage-billing portal works even if the Stripe portal was never set up; a stale customer id starts clean', async () => {
     assert.equal((await call({ action: 'portal' }, alice)).body.url, 'https://portal.test/x');
     assert.equal((await L.q`select count(*)::int as n from meta where key = 'stripe_portal:test'`)[0].n, 1);
     await L.q`update profiles set stripe_customer_id = 'cus_from_live_mode' where email = 'carol@example.com'`;
     const carol = await signIn('carol@example.com');
     assert.equal((await call({ action: 'checkout', sku: 'search20' }, carol)).status, 200);
+  });
+
+  await t.test('checkout and portal accept a Supabase Auth access token (not only a Landscape session)', async () => {
+    const email = 'jwt-billing@example.com';
+    const sbTok = 'supabase-access-token-' + email;
+    const authId = crypto.randomUUID().toLowerCase();
+    AUTH.users[sbTok] = { id: authId, email, email_confirmed_at: new Date().toISOString() };
+    // Bearer is the Supabase token itself — no Landscape session exchange.
+    const c = await call({ action: 'checkout', sku: 'search20' }, sbTok);
+    assert.equal(c.status, 200, JSON.stringify(c.body));
+    assert.equal(c.body.url, 'https://checkout.test/pay');
+    const sid = Object.keys(S.sessions).pop();
+    assert.equal(S.sessions[sid].metadata.auth_user_id, authId);
+    assert.equal(S.sessions[sid].metadata.user_id, (await L.q`select user_id::text as id from profiles where email = ${email}`)[0].id);
+    const made = S.calls.filter(x => x.method === 'POST' && x.path === 'customers').pop();
+    assert.equal(made.body.metadata.auth_user_id, authId);
+    assert.equal(made.body.metadata.landscape_user_id, S.sessions[sid].metadata.user_id);
+    pay(sid);
+    assert.equal((await call({ action: 'checkout_confirm', session_id: sid }, sbTok)).status, 200);
+    const p = await call({ action: 'portal' }, sbTok);
+    assert.equal(p.status, 200, JSON.stringify(p.body));
+    assert.equal(p.body.url, 'https://portal.test/x');
+    const row = (await L.q`select auth_user_id::text as a, stripe_customer_id from profiles where email = ${email}`)[0];
+    assert.equal(row.a, authId);
+    assert.match(row.stripe_customer_id, /^cus_test_/);
   });
 
   await t.test('the owner is never charged', async () => {

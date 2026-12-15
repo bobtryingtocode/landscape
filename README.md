@@ -52,8 +52,8 @@ How it behaves:
 
 - A search reserves its credits when it starts and returns any it didn't use — the customer only pays for parcels that came back. "Preview count" is free.
 - A subscriber who also buys a one-time search keeps those credits through every renewal; the monthly allowance is always spent first.
-- **Upgrade** (e.g. Agent → Investor): the card is charged at once for the new edition less a credit for the unused part of the current month, a new month starts that day and the bigger allowance is filled. **Switch down**: this month's credits stay and the lower price starts at the next renewal. **Cancel** (in "Manage subscription"): the edition runs to the end of the paid month, then the account is Free and keeps any one-time-search credits.
-- A renewal that fails to charge does not refill; the account says so and points to "Manage subscription".
+- **Upgrade** (e.g. Agent → Investor): the card is charged at once for the new edition less a credit for the unused part of the current month, a new month starts that day and the bigger allowance is filled. **Switch down**: this month's credits stay and the lower price starts at the next renewal. **Cancel** (in "Manage billing"): the edition runs to the end of the paid month, then the account is Free and keeps any one-time-search credits.
+- A renewal that fails to charge does not refill; the account says so and points to "Manage billing".
 - Cost side: a parcel record costs about $0.02 and a Claude assist about $0.015, so a fully used Investor month costs roughly $10 in records plus at most ~$27 in Claude.
 
 ## Setup (about 20 minutes)
@@ -129,8 +129,11 @@ This app is a static `index.html` + Vercel functions (not Next.js), so sessions 
 ### 4. Stripe (payments)
 1. In Stripe → Developers → API keys, copy the **Secret key** and add it in Vercel as `STRIPE_SECRET_KEY`. Redeploy. That alone turns purchases on: the products and prices create themselves in Stripe the first time each one is bought, and a purchase is confirmed the moment the customer returns from checkout.
 2. Recommended (keeps renewals and cancellations up to date the minute they happen, instead of the next time the customer opens the app): Developers → Webhooks → **Add endpoint** `https://<your app>/api/stripe-webhook` with events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET` on Vercel and redeploy.
+3. **Customer billing portal** ("Manage billing" in the Account card): opens a Stripe Customer Portal session for the signed-in user. The API creates a portal configuration the first time it is needed (invoice history, payment-method update, cancel at period end), so no Dashboard setup is required. Optional: Stripe → Settings → Billing → Customer portal to customize branding / allowed features for the default configuration.
 
-Start with a test key (`sk_test_…`) and card `4242 4242 4242 4242`; switch to the live key when it all looks right. "Manage subscription" works without any dashboard setup.
+**Auth ↔ Stripe mapping (Supabase Auth):** each Landscape `profiles` row holds `auth_user_id` (Supabase `auth.users.id` when the user signed in with OAuth) and `stripe_customer_id` / `stripe_subscription_id` / `sub_status`. Checkout creates the Stripe Customer up front with metadata `landscape_user_id` + `auth_user_id`, and stamps the same ids on the Checkout Session (and subscription) metadata. Checkout, portal, and other signed-in actions accept either a Landscape session bearer token (after email code or `login_oauth` exchange) or a live Supabase Auth access token / JWT on `Authorization: Bearer …`.
+
+Start with a test key (`sk_test_…`) and card `4242 4242 4242 4242`; switch to the live key when it all looks right. "Manage billing" works without any dashboard setup.
 
 ## Spending guardrails
 Four layers keep the records bill bounded:
