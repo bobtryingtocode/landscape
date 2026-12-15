@@ -31,6 +31,20 @@ test('an export includes a value and a return the user already typed', () => {
   assert.doesNotMatch(html, /DRAFT_DISCLAIMERS/);
 });
 
+test('a zero or a rejected amount is not described as missing', () => {
+  const rejected = finance.dealReturns({ rentAnnual: -1, vacancyPercent: 10, operatingExpenses: 0, price: 0, yearlyLoanPayment: 0, cashInvested: 0 });
+  const text = exp.text({ address: 'Lot', assessed_total: 1 }, { count: 0 }, rejected);
+  assert.match(text, /rent cannot be negative/);
+  assert.doesNotMatch(text, /were not entered/);
+  const zeros = finance.dealReturns({ rentAnnual: 20000, vacancyPercent: 10, operatingExpenses: 0, price: 0, yearlyLoanPayment: 0, cashInvested: 0 });
+  const zeroText = exp.text({ address: 'Lot' }, { count: 0 }, zeros);
+  assert.match(zeroText, /price entered is not above zero/);
+  assert.match(zeroText, /cash you put in is not above zero/);
+  assert.match(zeroText, /loan payment is not above zero/);
+  assert.doesNotMatch(zeroText, /was not entered/);
+  assert.doesNotMatch(zeroText, /no price was available/);
+});
+
 test('the native bundle copies the export script', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'mobile', 'scripts', 'sync-www.mjs'), 'utf8');
   assert.match(src, /export-screen\.js/);

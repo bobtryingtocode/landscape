@@ -26,12 +26,30 @@
     if (!valueRange || !valueRange.count) out.push('Value: No comps. Source unavailable.');
     else out.push('Value estimate from sales you typed: low ' + money(valueRange.low) + ', likely ' + money(valueRange.likely) + ', high ' + money(valueRange.high) + '. ' + valueRange.count + (valueRange.count === 1 ? ' sale.' : ' sales.'));
     const r = returnsResult;
-    if (!r || !r.noi) out.push('Returns: yearly rent, vacancy, or operating expenses were not entered.');
-    else {
+    if (!r || (r.rent == null && r.vacancyPercent == null && r.expenses == null)) {
+      out.push('Returns: yearly rent, vacancy, or operating expenses were not entered.');
+    } else if (!r.noi) {
+      const why = [];
+      if (r.rent != null && r.rent < 0) why.push('rent cannot be negative');
+      if (r.expenses != null && r.expenses < 0) why.push('operating expenses cannot be negative');
+      if (r.vacancyPercent != null && (r.vacancyPercent < 0 || r.vacancyPercent > 100)) why.push('vacancy has to be from 0 to 100');
+      if (r.missingIncome && r.missingIncome.length) why.push('still needed: ' + r.missingIncome.join(', '));
+      out.push('Returns: net operating income was not calculated. ' + (why.length ? why.join('. ') + '.' : 'The amounts entered cannot be used.'));
+    } else {
       out.push('Net operating income: ' + money(r.noi.amount) + '. Estimate from the rent, vacancy, and expenses you typed.');
-      out.push(r.cap ? 'Cap rate: ' + r.cap.percent + '%.' : 'Cap rate: no price was available.');
-      out.push(r.coc ? 'Cash-on-cash: ' + r.coc.percent + '%.' : 'Cash-on-cash: the cash you put in, or the loan payment, was not entered.');
-      out.push(r.coverage ? 'Debt coverage: ' + r.coverage.ratio + '.' : 'Debt coverage: a yearly loan payment was not entered.');
+      if (r.cap) out.push('Cap rate: ' + r.cap.percent + '%.');
+      else if (r.price == null) out.push('Cap rate: no price was entered.');
+      else if (r.price <= 0) out.push('Cap rate: the price entered is not above zero, so there is no cap rate.');
+      else out.push('Cap rate: not available from these amounts.');
+      if (r.coc) out.push('Cash-on-cash: ' + r.coc.percent + '%.');
+      else if (r.cashIn == null) out.push('Cash-on-cash: the cash you put in was not entered.');
+      else if (r.cashIn <= 0) out.push('Cash-on-cash: the cash you put in is not above zero, so there is no cash-on-cash return.');
+      else if (r.yearlyLoan != null && r.yearlyLoan < 0) out.push('Cash-on-cash: the yearly loan payment cannot be negative.');
+      else out.push('Cash-on-cash: not available from these amounts.');
+      if (r.coverage) out.push('Debt coverage: ' + r.coverage.ratio + '.');
+      else if (r.yearlyLoan == null) out.push('Debt coverage: a yearly loan payment was not entered.');
+      else if (r.yearlyLoan <= 0) out.push('Debt coverage: the yearly loan payment is not above zero, so there is no debt coverage.');
+      else out.push('Debt coverage: not available from these amounts.');
     }
     out.push('A missing number is left blank. Landscape did not invent it.');
     return out;

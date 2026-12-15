@@ -679,8 +679,12 @@ function openExport(id){cur=S.parcels.find(p=>p.id===id)||cur;if(!cur)return;go(
 function renderExport(p){
   const root=$('#exportRoot');
   if(typeof LandscapeFinance==='undefined'||typeof LandscapeExport==='undefined'){root.innerHTML='<div class="card"><h2>Export</h2><p>The export script did not load. Reload the page.</p></div>';return}
+  if(!S.returns)S.returns={};
+  if(!S.returns[p.id])S.returns[p.id]=freshReturns();
+  S.returns[p.id]=syncReturns(S.returns[p.id],returnFigures(p));
+  save();
   const value=(S.values&&S.values[p.id])?LandscapeFinance.valueSheet(p,S.values[p.id]).range:null;
-  const ret=(S.returns&&S.returns[p.id])?LandscapeFinance.dealReturns(S.returns[p.id]):null;
+  const ret=LandscapeFinance.dealReturns(S.returns[p.id]);
   root.innerHTML=LandscapeExport.page(p,value,ret);
   const btn=$('#exportDownload');
   if(btn)btn.onclick=()=>{const name='landscape-'+(p.address||'parcel').replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').slice(0,40)+'.txt';dl(name,LandscapeExport.text(p,value,ret));toast('Export downloaded')};
