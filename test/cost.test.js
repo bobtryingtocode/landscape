@@ -22,6 +22,9 @@ test('a symbol with no digits stays missing, and zero is a real zero', () => {
   assert.equal(finance.entered('%'), null);
   assert.equal(finance.entered('   '), null);
   assert.equal(finance.entered('0'), 0);
+  assert.equal(finance.entered('2500,50'), 2500.5);
+  assert.equal(finance.entered('400,000'), 400000);
+  assert.equal(finance.entered('1,234.56'), 1234.56);
   assert.equal(finance.repairTotal([{ label: 'Paint', amount: '0' }]).total, 0);
   assert.equal(finance.repairTotal([{ label: 'Paint', amount: '-20' }]).total, null);
 });
