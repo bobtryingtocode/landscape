@@ -316,8 +316,8 @@ begin
   end if;
   insert into usage_events (user_id, kind, records, cost_usd, env)
     values (p_user, 'search', 0, 0, p_env) returning id into uid;
-  insert into searches (user_id, kind, status, reserved, ref)
-    values (p_user, 'regrid', 'running', p_reserved, p_ref) returning id into sid;
+  insert into searches (user_id, kind, status, reserved, ref, params)
+    values (p_user, 'regrid', 'running', p_reserved, p_ref, jsonb_build_object('usage_id', uid)) returning id into sid;
   return query select sid, uid, null::text;
 end $$;
 

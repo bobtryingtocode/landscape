@@ -262,9 +262,14 @@ async function finishSucceeded(user, job, run) {
   const prof = await L.getProfile(user);
   return { status: 'done', parcels, charged, requested: job.reserved, notice: noticeText, credits: L.isOwner(user.email) ? 999999 : prof.credits };
 }
+async function dropPlaceholderUsage(usageId) {
+  if (!usageId) return;
+  await L.q`delete from usage_events where id = ${usageId} and records = 0 and cost_usd = 0 and kind in ('search', 'lookup')`;
+}
 async function releaseStuckSearches(user) {
   const rows = await L.q`select * from searches where user_id = ${user.id} and (
-    (status = 'running' and created_at < now() - interval '15 minutes')
+    (status = 'running' and run_id is null and created_at < now() - interval '45 seconds')
+    or (status = 'running' and created_at < now() - interval '15 minutes')
     or (status = 'settling' and coalesce(updated_at, created_at) < now() - interval '15 minutes')
   )`;
   let n = 0;
@@ -279,7 +284,10 @@ async function releaseStuckSearches(user) {
         continue;
       }
     }
-    if ((await failStuck(user, job)).claimed) n++;
+    if ((await failStuck(user, job)).claimed) {
+      if (!job.run_id) await dropPlaceholderUsage(job.params && job.params.usage_id).catch(() => {});
+      n++;
+    }
   }
   return n;
 }
@@ -575,11 +583,12 @@ module.exports = async (req, res) => {
         const ref = `job/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         await spend(u, count, ref);
         let jobId = null;
+        let usageId = null;
         let closed = false;
         try {
           const started = await L.beginNationwideSearch(u, count, ref);
           jobId = started.searchId;
-          const usageId = started.usageId;
+          usageId = started.usageId;
           let via = null;
           if (L.env('REGRID_API_KEY')) {
             const month = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
@@ -607,16 +616,19 @@ module.exports = async (req, res) => {
           await L.guard(u, 'search', worst, { hold: true });
           const input = exportInput(b, count, false);
           const run = await L.apifyStart(EXPORT_ACTOR, input, { timeout: 600, maxTotalChargeUsd: Math.round((count * EXPORT_COST + 0.1) * 100) / 100 });
-          await L.settleUsage(usageId, worst, count);
           const fallback = via && via.reason && via.reason !== 'unset' ? (via.notice || 'County rolls were used instead.') : null;
           const params = { state: b.state, county: b.county, city: b.city, zip: b.zip, land_use: b.land_use, absentee_only: !!b.absentee_only, owner_type: b.owner_type, min_value: b.min_value, max_value: b.max_value, fallback: via && via.reason || null, fallback_notice: fallback, usage_id: usageId };
           const wrote = await L.q`update searches set kind = 'export', run_id = ${run.id}, dataset_id = ${run.defaultDatasetId}, notice = ${fallback}, params = ${JSON.stringify(params)}::jsonb, updated_at = now() where id = ${jobId} and user_id = ${u.id} and status = 'running' returning id`;
           if (!wrote.length) throw Object.assign(new Error('That search was already closed.'), { status: 409 });
           closed = true;
+          await L.settleUsage(usageId, worst, count).catch(() => {});
           return res.json({ job: jobId, status: 'running', notice: fallback, source: fallback ? 'county' : null });
         } catch (e) {
           if (jobId && !closed) await L.q`update searches set status = 'failed', notice = ${String(e && e.message || 'This search did not finish.')}, updated_at = now() where id = ${jobId} and user_id = ${u.id} and status = 'running'`.catch(() => {});
-          if (!closed) await refund(u, count, ref).catch(() => {});
+          if (!closed) {
+            await dropPlaceholderUsage(usageId).catch(() => {});
+            await refund(u, count, ref).catch(() => {});
+          }
           throw e;
         }
       }
@@ -694,9 +706,10 @@ module.exports = async (req, res) => {
         const ref = `lookup/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         await spend(u, 1, ref);
         let kept = false;
+        let usageId = null;
         try {
           const started = await L.beginLookup(u);
-          const usageId = started.usageId;
+          usageId = started.usageId;
           if (L.env('REGRID_API_KEY')) {
             const month = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
             const spent = await L.regridSpend(month);
@@ -727,7 +740,10 @@ module.exports = async (req, res) => {
           kept = true;
           return res.json(rec);
         } catch (e) {
-          if (!kept) await refund(u, 1, ref).catch(() => {});
+          if (!kept) {
+            await dropPlaceholderUsage(usageId).catch(() => {});
+            await refund(u, 1, ref).catch(() => {});
+          }
           throw e;
         }
       }

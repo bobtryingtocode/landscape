@@ -133,7 +133,7 @@ test('billing', async t => {
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40]]);
     assert.equal(r.body.credit_rule.includes('one owner record'), true);
     assert.equal(r.body.regrid.available, false);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '18');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '19');
     assert.equal(r.body.data_cost.export_row, 0.02);
     assert.equal(r.body.data_cost.run_overhead, 0.005);
   });
@@ -425,7 +425,7 @@ test('billing', async t => {
     const idx = await L.q`select 1 as x from pg_indexes where indexname = 'credit_ledger_refund_once'`;
     assert.equal(idx.length, 1);
     const ver = await L.q`select value from meta where key = 'schema_version'`;
-    assert.equal(ver[0].value, '18');
+    assert.equal(ver[0].value, '19');
   });
 
   await t.test('a subscriber duplicate refund does not keep the extra bought credits', async () => {
@@ -778,6 +778,23 @@ test('billing', async t => {
     assert.equal(blocked[0].reason.status, 429);
     assert.match(blocked[0].reason.message, /already have a search running/);
     await L.q`update searches set status = 'failed' where user_id = ${u} and status = 'running'`;
+  });
+
+  await t.test('a search that dies before it can answer does not keep the daily slot', async () => {
+    const email = 'died@example.com';
+    const token = await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_died' });
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 20, p_reason: 'nationwide_search', p_ref: 'job/died/1' })).ok, true);
+    const usage = await L.q`insert into usage_events (user_id, kind, records, cost_usd) values (${u}, 'search', 0, 0) returning id`;
+    await L.q`insert into searches (user_id, kind, status, reserved, ref, params, created_at) values (${u}, 'regrid', 'running', 20, 'job/died/1', ${JSON.stringify({ usage_id: usage[0].id })}::jsonb, now() - interval '2 minutes')`;
+    const r = await call({ action: 'search_jobs' }, token);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.credits, 20);
+    const failed = r.body.jobs.find(j => j.status === 'failed');
+    assert.ok(failed, JSON.stringify(r.body.jobs));
+    const left = await L.q`select count(*)::int as n from usage_events where id = ${usage[0].id}`;
+    assert.equal(left[0].n, 0);
   });
 
   await t.test('the ledger adds up to every balance', async () => {
