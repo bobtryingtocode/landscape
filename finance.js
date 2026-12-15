@@ -10,6 +10,7 @@
   // Draft wording for later screens. Not shown in the app, and not approved as legal text.
   const DRAFT_DISCLAIMERS = {
     value: 'Draft, not approved: This value is an estimate from the comps supplied here. It is not an appraisal.',
+    returns: 'Draft, not approved: Returns are a planning estimate. They are not tax, legal, or investment advice.',
   };
 
   function roundMoney(n) {
@@ -20,8 +21,114 @@
   function entered(v) {
     if (v == null || v === '') return null;
     if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-    const n = Number(String(v).trim().replace(/[$,%\s]/g, ''));
+    const s = String(v).trim().replace(/[$,%\s]/g, '');
+    if (s === '' || s === '-' || s === '.' || s === '-.') return null;
+    const n = Number(s);
     return Number.isFinite(n) ? n : null;
+  }
+
+  function monthlyPrincipalAndInterest(principal, annualRatePercent, years) {
+    if (!Number.isFinite(principal) || !Number.isFinite(annualRatePercent) || !Number.isFinite(years)) return null;
+    if (principal < 0 || annualRatePercent < 0 || years <= 0) return null;
+    const months = Math.round(years * 12);
+    if (months <= 0) return null;
+    if (principal === 0) return { payment: 0, months };
+    if (annualRatePercent === 0) return { payment: roundMoney(principal / months), months };
+    const r = (annualRatePercent / 100) / 12;
+    const growth = Math.pow(1 + r, months);
+    return { payment: roundMoney(principal * (r * growth) / (growth - 1)), months };
+  }
+
+  function netOperatingIncome(input) {
+    const d = input || {};
+    if (!Number.isFinite(d.rentAnnual) || !Number.isFinite(d.vacancyRate) || !Number.isFinite(d.operatingExpenses)) return null;
+    if (d.rentAnnual < 0 || d.vacancyRate < 0 || d.vacancyRate > 1 || d.operatingExpenses < 0) return null;
+    const vacancyLoss = roundMoney(d.rentAnnual * d.vacancyRate);
+    return {
+      amount: roundMoney(d.rentAnnual - vacancyLoss - d.operatingExpenses),
+      vacancyLoss,
+      formula: 'Net operating income = yearly rent − vacancy − operating expenses. It does not subtract the loan.',
+    };
+  }
+
+  function capRate(netOperatingIncomeAmount, price) {
+    if (!Number.isFinite(netOperatingIncomeAmount) || !Number.isFinite(price) || price <= 0) return null;
+    const ratio = netOperatingIncomeAmount / price;
+    return { ratio: roundMoney(ratio * 10000) / 10000, percent: roundMoney(ratio * 10000) / 100, formula: 'Cap rate = yearly net operating income ÷ price.' };
+  }
+
+  function cashOnCash(yearlyCashFlow, cashInvested) {
+    if (!Number.isFinite(yearlyCashFlow) || !Number.isFinite(cashInvested) || cashInvested <= 0) return null;
+    const ratio = yearlyCashFlow / cashInvested;
+    return { ratio: roundMoney(ratio * 10000) / 10000, percent: roundMoney(ratio * 10000) / 100, formula: 'Cash-on-cash return = yearly cash flow after loan payments ÷ cash invested.' };
+  }
+
+  function debtCoverageRatio(netOperatingIncomeAmount, yearlyLoanPayments) {
+    if (!Number.isFinite(netOperatingIncomeAmount) || !Number.isFinite(yearlyLoanPayments) || yearlyLoanPayments <= 0) return null;
+    return { ratio: roundMoney((netOperatingIncomeAmount / yearlyLoanPayments) * 100) / 100, formula: 'Debt coverage = yearly net operating income ÷ yearly loan payments.' };
+  }
+
+  function yearlyFromPaymentDeal(deal) {
+    if (!deal) return null;
+    const price = entered(deal.price);
+    const rate = entered(deal.annualRatePercent);
+    const years = entered(deal.years);
+    const downPercent = entered(deal.downPercent);
+    let down = entered(deal.downPayment);
+    if (down == null && price != null && downPercent != null) down = roundMoney(price * downPercent / 100);
+    if (price == null || down == null || rate == null || rate < 0 || years == null || years <= 0) return null;
+    const loan = roundMoney(Math.max(0, price - down));
+    const pi = monthlyPrincipalAndInterest(loan, rate, years);
+    if (!pi) return null;
+    return { yearly: roundMoney(pi.payment * 12), monthly: pi.payment };
+  }
+
+  function savedRepairTotal(sheet) {
+    const lines = sheet && sheet.lines;
+    if (!lines || !lines.length) return { total: null, incomplete: false };
+    let sum = 0;
+    for (const line of lines) {
+      const n = entered(line && line.amount);
+      if (n == null || n < 0) return { total: null, incomplete: true };
+      sum += n;
+    }
+    return { total: roundMoney(sum), incomplete: false };
+  }
+
+  function returnContext(parcel, stores) {
+    const s = stores || {};
+    const valued = s.values ? valueSheet(parcel, s.values) : null;
+    const loan = yearlyFromPaymentDeal(s.deal);
+    const repairs = savedRepairTotal(s.costs);
+    return {
+      valueLikely: valued && valued.range && valued.range.count ? valued.range.likely : null,
+      valueCount: valued && valued.range ? valued.range.count : 0,
+      yearlyLoan: loan ? loan.yearly : null,
+      monthlyPayment: loan ? loan.monthly : null,
+      repairTotal: repairs.total,
+      repairIncomplete: repairs.incomplete,
+    };
+  }
+
+  function dealReturns(input) {
+    const d = input || {};
+    const rent = entered(d.rentAnnual);
+    const vacancyPercent = entered(d.vacancyPercent);
+    const expenses = entered(d.operatingExpenses);
+    const price = entered(d.price);
+    const yearlyLoan = entered(d.yearlyLoanPayment);
+    const cashIn = entered(d.cashInvested);
+    const vacancyRate = vacancyPercent == null ? null : vacancyPercent / 100;
+    const noi = netOperatingIncome({ rentAnnual: rent, vacancyRate, operatingExpenses: expenses });
+    const cap = noi ? capRate(noi.amount, price) : null;
+    const cashFlow = noi && yearlyLoan != null && yearlyLoan >= 0 ? roundMoney(noi.amount - yearlyLoan) : null;
+    const coc = cashFlow != null ? cashOnCash(cashFlow, cashIn) : null;
+    const coverage = noi ? debtCoverageRatio(noi.amount, yearlyLoan) : null;
+    const missingIncome = [];
+    if (rent == null) missingIncome.push('yearly rent');
+    if (vacancyPercent == null) missingIncome.push('vacancy');
+    if (expenses == null) missingIncome.push('operating expenses');
+    return { rent, vacancyPercent, expenses, price, yearlyLoan, cashIn, noi, cap, cashFlow, coc, coverage, missingIncome };
   }
 
   function adjustComp(input) {
@@ -85,5 +192,9 @@
     return { rows, range, subjectSqft, perSqft };
   }
 
-  return { DRAFT_DISCLAIMERS, roundMoney, entered, adjustComp, valueFromComps, valueSheet };
+  return {
+    DRAFT_DISCLAIMERS, roundMoney, entered, adjustComp, valueFromComps, valueSheet,
+    monthlyPrincipalAndInterest, netOperatingIncome, capRate, cashOnCash, debtCoverageRatio,
+    yearlyFromPaymentDeal, savedRepairTotal, returnContext, dealReturns,
+  };
 });
