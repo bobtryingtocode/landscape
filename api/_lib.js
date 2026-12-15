@@ -34,7 +34,7 @@ const limitsOf = user => LIMITS[planOf(user)];
 function pricing() {
   const row = ([sku, p]) => ({ sku, kind: p.kind, name: p.name, label: p.label, price: p.amount / 100, credits: p.credits, per_record: Math.round(p.amount / p.credits) / 100, ...(p.kind === 'plan' ? { rank: p.rank, limits: LIMITS[sku] } : {}) });
   const all = Object.entries(PLANS).map(row);
-  return { plans: all, searches: all.filter(p => p.kind === 'pack'), editions: all.filter(p => p.kind === 'plan'), free: { limits: LIMITS.free } };
+  return { plans: all, searches: all.filter(p => p.kind === 'pack'), editions: all.filter(p => p.kind === 'plan'), free: { limits: LIMITS.free }, data_cost: { export_row: COST.export_row, run_overhead: COST.run_overhead } };
 }
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.

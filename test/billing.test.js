@@ -115,7 +115,7 @@ const evt = (type, object) => ({ id: id('evt'), type, data: { object } });
 test('billing', async t => {
   // Start from an empty database, so the test also proves a brand-new one sets itself up.
   const { Pool } = require('pg'); const pool = new Pool({ connectionString: DB });
-  await pool.query('drop table if exists usage_events, searches, credit_ledger, sessions, login_codes, profiles, meta cascade'); await pool.end();
+  await pool.query('drop table if exists rate_hits, usage_events, searches, credit_ledger, sessions, login_codes, profiles, meta cascade'); await pool.end();
   let alice, bob;
 
   await t.test('a fresh database sets itself up, and the pricing table is what was asked for', async () => {
@@ -123,6 +123,8 @@ test('billing', async t => {
     assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
     const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '13');
+    assert.equal(r.body.data_cost.export_row, 0.02);
+    assert.equal(r.body.data_cost.run_overhead, 0.005);
   });
 
   await t.test('Google sign-in through Supabase opens a session and only offers providers that are switched on; an unverified or unknown token is refused', async () => {
@@ -531,6 +533,50 @@ test('billing', async t => {
     await L.q`insert into searches (user_id, status, created_at) values (${u}, 'settling', now())`;
     await assert.rejects(() => L.guard({ id: u, email, plan: 'free' }, 'search', 0.01), /already have a search/);
     await L.q`delete from searches where user_id = ${u}`;
+  });
+
+  await t.test('a search that never finishes returns its reserved credits once', async () => {
+    const sam = await signIn('sam-stuck@example.com');
+    const u = (await L.q`select user_id from profiles where email = 'sam-stuck@example.com'`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_sam_stuck' });
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 20, p_reason: 'nationwide_search', p_ref: 'job/sam/stuck' })).ok, true);
+    await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref, created_at) values (${u}, 'export', 'run_sam', 'ds_sam', 'running', 20, 'job/sam/stuck', now() - interval '20 minutes')`;
+    const fresh = await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref) values (${u}, 'export', 'run_sam_new', 'ds_sam_new', 'running', 5, 'job/sam/new') returning id`;
+    const r = await call({ action: 'search_jobs' }, sam);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.released, 1);
+    assert.equal(r.body.credits, 20);
+    const stuck = r.body.jobs.find(j => j.notice && j.notice.includes('did not finish in time'));
+    assert.ok(stuck);
+    assert.equal(stuck.status, 'failed');
+    const live = r.body.jobs.find(j => Number(j.id) === Number(fresh[0].id));
+    assert.equal(live.status, 'running');
+    const again = await call({ action: 'search_jobs' }, sam);
+    assert.equal(again.body.released, 0);
+    assert.equal(again.body.credits, 20);
+  });
+
+  await t.test('an interrupted search does not refund credits that were already returned', async () => {
+    const kim = await signIn('kim-stuck@example.com');
+    const u = (await L.q`select user_id from profiles where email = 'kim-stuck@example.com'`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_kim_stuck' });
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 20, p_reason: 'nationwide_search', p_ref: 'job/kim/stuck' })).ok, true);
+    await L.rpc('add_credits', { p_user: u, p_amount: 5, p_reason: 'refund_short_results', p_ref: 'job/kim/stuck' });
+    const job = await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref) values (${u}, 'export', 'run_kim', 'ds_kim', 'settling', 20, 'job/kim/stuck') returning id`;
+    await L.q`update searches set updated_at = now() - interval '20 minutes' where id = ${job[0].id}`;
+    const r = await call({ action: 'search_jobs' }, kim);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.credits, 5);
+    assert.match(r.body.jobs[0].notice, /already returned/);
+  });
+
+  await t.test('listing reads are also limited in the database, per network', async () => {
+    const rate = require('../api/rate-limit');
+    const ip = '203.0.113.77';
+    for (let i = 0; i < rate.MAX.listings; i++) assert.equal((await rate.allowDb(L.q, ip, 'listings')).ok, true);
+    const blocked = await rate.allowDb(L.q, ip, 'listings');
+    assert.equal(blocked.ok, false);
+    assert.ok(blocked.retry >= 1);
   });
 
   await t.test('the ledger adds up to every balance', async () => {

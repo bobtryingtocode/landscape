@@ -5,6 +5,7 @@
 // Owner data is public record, used for purchase inquiries only.
 const crypto = require('crypto');
 const L = require('./_lib');
+const rate = require('./rate-limit');
 
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' };
 const streetCache = new Map();
@@ -197,6 +198,44 @@ async function spend(user, count, ref) {
 async function refund(user, count, ref) {
   if (L.isOwner(user.email) || !count) return;
   await L.rpc('add_credits', { p_user: user.id, p_amount: count, p_reason: 'refund_short_results', p_ref: ref || '' });
+}
+// A search left running past the actor timeout gives the reserved credits back. One winner
+// writes the failure, so a second poll cannot refund the same search again.
+const STUCK_MS = 15 * 60 * 1000;
+async function failStuck(user, job) {
+  const owner = L.isOwner(user.email);
+  const prior = owner ? [1] : await L.q`select 1 as x from credit_ledger where user_id = ${user.id} and ref = ${job.ref} and reason like 'refund%' limit 1`;
+  const notice = owner
+    ? 'This search did not finish in time.'
+    : (prior.length
+      ? 'This search was interrupted. Unused credits that were already returned stay returned.'
+      : `This search did not finish in time. Your ${job.reserved} reserved credits were returned.`);
+  const claimed = await L.q`update searches set status = 'failed', notice = ${notice}, updated_at = now() where id = ${job.id} and user_id = ${user.id} and status in ('running', 'settling') returning id`;
+  if (claimed.length && !owner && !prior.length) await refund(user, job.reserved, job.ref).catch(() => {});
+  return { claimed: claimed.length > 0, notice };
+}
+async function releaseStuckSearches(user) {
+  const rows = await L.q`select * from searches where user_id = ${user.id} and (
+    (status = 'running' and created_at < now() - interval '15 minutes')
+    or (status = 'settling' and coalesce(updated_at, created_at) < now() - interval '15 minutes')
+  )`;
+  let n = 0;
+  for (const job of rows) if ((await failStuck(user, job)).claimed) n++;
+  return n;
+}
+async function limitPublic(req, action) {
+  const ip = rate.clientIp(req);
+  const mem = rate.allow(ip, action);
+  if (!mem.ok) return mem;
+  if (!L.dbInfo().configured) return mem;
+  try { return await rate.allowDb(L.q, ip, action); }
+  catch (_) { return mem; }
+}
+function tooMany(res, action, hit) {
+  const retry = Math.max(1, hit.retry || 60);
+  const name = { street: 'street list', parcel: 'assessor card', lookup: 'address lookup', listings: 'listings page' }[action] || action;
+  res.setHeader('Retry-After', String(retry));
+  res.status(429).json({ error: `Too many ${name} requests from this network. Try again in about ${retry} seconds.` });
 }
 const baseUrl = origin => (L.env('APP_URL') || origin || '').replace(/\/$/, '');
 async function checkout(user, sku, origin, native) {
@@ -399,17 +438,29 @@ module.exports = async (req, res) => {
     const origin = req.headers.origin || (req.headers.host ? `https://${req.headers.host}` : '');
     switch (b.action) {
       // ---- free: assessor cards ----
-      case 'street': if (!town) return res.status(400).json({ error: 'town is required' }); return res.json({ parcels: parseStreet(await fetchStreet(town, st, b.street)) });
-      case 'parcel': if (!town) return res.status(400).json({ error: 'town is required' }); return res.json(await parcel(town, st, String(b.pid)));
+      case 'street': {
+        const hit = await limitPublic(req, 'street'); if (!hit.ok) return tooMany(res, 'street', hit);
+        if (!town) return res.status(400).json({ error: 'town is required' });
+        return res.json({ parcels: parseStreet(await fetchStreet(town, st, b.street)) });
+      }
+      case 'parcel': {
+        const hit = await limitPublic(req, 'parcel'); if (!hit.ok) return tooMany(res, 'parcel', hit);
+        if (!town) return res.status(400).json({ error: 'town is required' });
+        return res.json(await parcel(town, st, String(b.pid)));
+      }
       case 'lookup': {
+        const hit = await limitPublic(req, 'lookup'); if (!hit.ok) return tooMany(res, 'lookup', hit);
         if (!town) return res.status(400).json({ error: 'town is required' });
         const { num, street } = splitAddr(b.address || ''); const list = parseStreet(await fetchStreet(town, st, street)); const want = (num + ' ' + street).trim();
-        const hit = list.find(p => p.address.toUpperCase() === want) || list.find(p => p.address.toUpperCase().startsWith(num + ' ') && p.address.toUpperCase().includes(street));
-        if (!hit) return res.status(404).json({ error: 'No assessor card found for ' + want, candidates: list.slice(0, 20) });
-        return res.json(await parcel(town, st, hit.pid));
+        const hitAddr = list.find(p => p.address.toUpperCase() === want) || list.find(p => p.address.toUpperCase().startsWith(num + ' ') && p.address.toUpperCase().includes(street));
+        if (!hitAddr) return res.status(404).json({ error: 'No assessor card found for ' + want, candidates: list.slice(0, 20) });
+        return res.json(await parcel(town, st, hitAddr.pid));
       }
       // ---- free: listings from any public listings page ----
-      case 'listings': return res.json({ listings: await listings(b.url) });
+      case 'listings': {
+        const hit = await limitPublic(req, 'listings'); if (!hit.ok) return tooMany(res, 'listings', hit);
+        return res.json({ listings: await listings(b.url) });
+      }
       // ---- account ----
       case 'auth_config': return res.json(await L.getSupabaseAuthConfig());
       case 'login_start': return res.json(await L.startLogin(b.email));
@@ -424,6 +475,17 @@ module.exports = async (req, res) => {
       // ---- nationwide: coverage + free preview ----
       case 'coverage': { const en = L.nationwideEnabled(); if (!en.ok) return res.status(503).json({ error: 'Nationwide search is not available right now.' }); const fresh = !(coverageCache.rows && Date.now() - coverageCache.at < 24 * 3600e3); const rows = await coverage(); if (fresh) await L.recordUsage(null, 'coverage', L.COST.run_overhead).catch(() => {}); return res.json({ coverage: rows, env: L.vercelEnv() }); }
       case 'usage': { const u = await requireUser(req); if (!L.isOwner(u.email)) return res.status(403).json({ error: 'Owner only.' }); return res.json(await L.usageSummary()); }
+      case 'search_jobs': {
+        const u = await requireUser(req);
+        const released = await releaseStuckSearches(u);
+        const jobs = await L.q`select id, status, reserved, records, notice, created_at from searches where user_id = ${u.id} order by id desc limit 8`;
+        const prof = await L.getProfile(u);
+        return res.json({
+          released,
+          credits: L.isOwner(u.email) ? 999999 : prof.credits,
+          jobs: jobs.map(j => ({ id: Number(j.id), status: j.status, reserved: j.reserved, records: j.records, notice: j.notice, created_at: j.created_at })),
+        });
+      }
       case 'preview': {
         const u = await requireUser(req);
         await L.guard(u, 'preview', L.COST.run_overhead);
@@ -439,6 +501,7 @@ module.exports = async (req, res) => {
         const count = Math.max(1, Math.min(100, parseInt(b.count) || 20));
         const input = exportInput(b, count, false);
         const worst = count * L.COST.export_row + L.COST.run_overhead;
+        await releaseStuckSearches(u);
         await L.guard(u, 'search', worst);
         const ref = `job/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         await spend(u, count, ref);
@@ -459,8 +522,22 @@ module.exports = async (req, res) => {
         if (job.status === 'failed') return res.status(502).json({ error: job.notice || 'That search failed and your credits were returned.' });
         // Another request is writing the result. A claim older than 10 minutes is treated as abandoned.
         if (job.status === 'settling' && job.updated_at && Date.now() - new Date(job.updated_at).getTime() < 10 * 60 * 1000) return res.json({ status: 'running' });
-        const run = await L.apifyRun(job.run_id);
-        if (['READY', 'RUNNING'].includes(run.status)) return res.json({ status: 'running', started: run.startedAt });
+        let run;
+        try { run = await L.apifyRun(job.run_id); }
+        catch (e) {
+          if (Date.now() - new Date(job.created_at).getTime() > STUCK_MS) {
+            const out = await failStuck(u, job);
+            return res.status(502).json({ error: out.notice });
+          }
+          throw e;
+        }
+        if (['READY', 'RUNNING'].includes(run.status)) {
+          if (Date.now() - new Date(job.created_at).getTime() > STUCK_MS) {
+            const out = await failStuck(u, job);
+            return res.status(502).json({ error: out.notice });
+          }
+          return res.json({ status: 'running', started: run.startedAt });
+        }
         const claimed = await L.q`update searches set status = 'settling', updated_at = now() where id = ${job.id} and user_id = ${u.id} and (status = 'running' or (status = 'settling' and updated_at < now() - interval '10 minutes')) returning id`;
         if (!claimed.length) {
           const again = (await L.q`select * from searches where id = ${job.id} and user_id = ${u.id}`)[0];

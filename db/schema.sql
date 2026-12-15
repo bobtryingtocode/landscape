@@ -219,6 +219,16 @@ create index if not exists searches_user_status_idx on searches (user_id, status
 -- When a search finishes, one request claims it. updated_at lets a crashed claim be retried.
 alter table searches add column if not exists updated_at timestamptz not null default now();
 
+-- Public assessor and listings calls, counted per network address so a new server instance
+-- does not reset the limit. Old rows are deleted as new ones are written.
+create table if not exists rate_hits (
+  id bigserial primary key,
+  ip text not null,
+  action text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists rate_hits_ip_action_idx on rate_hits (ip, action, created_at desc);
+
 -- Schema version + small key/value store (budget alerts sent, etc.).
 create table if not exists meta (
   key text primary key,

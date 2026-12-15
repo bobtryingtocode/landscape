@@ -42,5 +42,19 @@ test('a New Hampshire map pull keeps the state on each parcel', () => {
 });
 
 test('the service worker cache name changes when the app shell changes', () => {
-  assert.match(sw, /landscape-v2/);
+  assert.match(sw, /landscape-v3/);
+  assert.match(sw, /scoring\.js/);
+});
+
+test('nationwide search shows the cost before it runs and scores come from the shared module', () => {
+  assert.match(html, /id="nationCost"/);
+  assert.match(html, /id="nationJobs"/);
+  assert.match(html, /Find stays off until the balance covers/);
+  assert.match(html, /Estimated records cost is unavailable until the app can reach the server/);
+  assert.match(html, /LandscapeScore\.dealScore/);
+  assert.match(html, /LandscapeScore\.sellScore/);
+  assert.match(html, /src="scoring\.js"/);
+  const scoring = fs.readFileSync(path.join(__dirname, '..', 'scoring.js'), 'utf8');
+  assert.doesNotMatch(scoring, /life-stage/i);
+  assert.match(scoring, /long hold on the public record/);
 });
