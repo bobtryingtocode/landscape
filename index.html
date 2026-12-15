@@ -716,7 +716,7 @@ let AUTH_CFG=null,SB=null;
 function setSession(sess){SESSION=sess;try{if(sess)localStorage.setItem('ls_session',JSON.stringify(sess));else localStorage.removeItem('ls_session')}catch(_){}syncSignInChrome();syncPaidGates()}
 function syncSignInChrome(){const b=$('#navSignIn');if(!b)return;b.textContent=SESSION?'Account':'Sign in';b.onclick=()=>{if(SESSION)go('data');else promptSignIn()}}
 function hostedOk(){return !/claude\.ai$/.test(location.hostname)&&(location.protocol!=='file:'||NATIVE)&&!!apiUrl()}
-function hostedOrigin(){const cfg=(window.LS_CONFIG&&window.LS_CONFIG.apiBase)||'';if(cfg&&!/^__/.test(cfg))return cfg.replace(/\/$/,'');if(/^https?:/.test(location.protocol))return location.origin;return ''}
+function hostedOrigin(){const u=apiUrl();if(u)return u.replace(/\/api\/landscape$/,'');const cfg=(window.LS_CONFIG&&window.LS_CONFIG.apiBase)||'';if(cfg&&!/^__/.test(cfg))return cfg.replace(/\/$/,'');if(/^https?:/.test(location.protocol))return location.origin;return ''}
 function promptSignIn(msg){if(msg)toast(msg);go('home');setTimeout(()=>{const el=$('#landingAuth');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});const le=$('#land-email');if(le)le.focus({preventScroll:true})},80)}
 function requireSession(msg){if(SESSION)return true;promptSignIn(msg||'Sign in to continue');return false}
 function syncPaidGates(){
@@ -805,12 +805,13 @@ async function finishOauthSession(accessToken){
   resumeJob();
   go('search');
 }
-async function completeOauthFromUrl(url){
+async function completeOauthFromUrl(url,opts){
   const parsed=parseAuthCallback(url);
   if(parsed.error)throw Object.assign(new Error(parsed.error),{error_code:parsed.error_code});
   if(!AUTH_CFG||!AUTH_CFG.enabled)throw new Error((AUTH_CFG&&AUTH_CFG.why)||'OAuth callback received, but Supabase Auth is not configured on the server.');
   const client=getSupabase();
   if(!client)throw new Error('Supabase client failed to load — refresh and try again.');
+  // Prefer PKCE code exchange — the verifier lives on this device from startOauth.
   if(parsed.code){
     const {data,error}=await client.auth.exchangeCodeForSession(parsed.code);
     if(error)throw error;
@@ -818,7 +819,9 @@ async function completeOauthFromUrl(url){
     await finishOauthSession(data.session.access_token);
     return;
   }
-  if(parsed.access_token){
+  // Deep links / Capactor returns must not accept a raw access_token (no PKCE proof).
+  // Same-document web redirects may still carry a hash token from an older implicit flow.
+  if(parsed.access_token&&opts&&opts.allowImplicit&&!NATIVE){
     if(parsed.refresh_token){
       const {data,error}=await client.auth.setSession({access_token:parsed.access_token,refresh_token:parsed.refresh_token});
       if(error)throw error;
@@ -827,6 +830,7 @@ async function completeOauthFromUrl(url){
     }else await finishOauthSession(parsed.access_token);
     return;
   }
+  if(parsed.access_token)throw new Error('That sign-in link is not secure on this device. Start Google / GitHub / Apple again from Landscape.');
   throw new Error('OAuth callback missing authorization code');
 }
 async function startOauth(provider){
@@ -855,7 +859,7 @@ async function handleOauthReturn(){
   const err=q.get('error');
   const isCb=q.get('auth')==='callback'||!!code||!!err||/#access_token=/.test(location.hash)||/#error=/.test(location.hash);
   if(!isCb)return false;
-  try{await completeOauthFromUrl(location.href)}
+  try{await completeOauthFromUrl(location.href,{allowImplicit:true})}
   catch(e){toast(authErrorMessage(e))}
   history.replaceState(null,'',location.pathname+(location.search.replace(/[?&](auth|code|error|error_description|error_code)=[^&]*/g,'').replace(/^&/,'?').replace(/\?$/,'')));
   return true;
