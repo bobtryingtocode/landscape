@@ -122,7 +122,7 @@ test('billing', async t => {
     const r = await call({ action: 'plans' });
     assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '14');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '15');
     assert.equal(r.body.data_cost.export_row, 0.02);
     assert.equal(r.body.data_cost.run_overhead, 0.005);
   });
@@ -413,7 +413,7 @@ test('billing', async t => {
     const idx = await L.q`select 1 as x from pg_indexes where indexname = 'credit_ledger_refund_once'`;
     assert.equal(idx.length, 1);
     const ver = await L.q`select value from meta where key = 'schema_version'`;
-    assert.equal(ver[0].value, '14');
+    assert.equal(ver[0].value, '15');
   });
 
   await t.test('a subscriber duplicate refund does not keep the extra bought credits', async () => {
