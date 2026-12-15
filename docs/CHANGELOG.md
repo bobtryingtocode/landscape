@@ -10,8 +10,9 @@ Plain-language notes for the owner. Newest cycle at the top.
 - The monthly credit counts are a proposal (100, 240, and 400) in `BUNDLED_CREDITS` and in `docs/DECISIONS.md`. One line changes them when you pick different numbers.
 - One credit is one owner record that comes back. The nationwide form says that before Find runs.
 - When `REGRID_API_KEY` is set, a nationwide search asks Regrid first. The token in Vercel is a sandbox trial (2,000 records, a limited set of counties, expires 14 January 2027). The app stops before `REGRID_RECORD_LIMIT` (default 2,000), remembers a county the sandbox does not cover, and does not fetch a stored parcel again. A county outside the sandbox, a used-up trial, or an expired token uses county rolls, and the screen says so. Each Regrid field is labeled with the source and the pull date. Tests use a saved response and do not call Regrid. The token is not in git or in logs.
+- A search checks credits and the daily limit before Regrid is called. Two searches share one record counter, so they cannot both pass the 2,000 cap. A temporary Regrid error is tried again later. Words inside a parcel record do not turn the trial off. Property type, owner type, and absentee filters apply to Regrid results. A live restricted Stripe key is refused. A $25 checkout that was already opened still grants its 100 credits if it is paid.
 
-**What was tested.** 71 automated tests passed, including billing against Postgres. Syntax check passed. The app was opened at desktop and phone widths.
+**What was tested.** 78 automated tests passed, including billing against Postgres. Syntax check passed. The app was opened at desktop and phone widths.
 
 **What is next.** Production keys and Stripe live mode are still yours (B1). Legal pages and the letter are still yours (B4). Confirm the monthly credit counts (D7) and the Regrid dollars per record (D8). The Vercel preview still fails before a build starts.
 

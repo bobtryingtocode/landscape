@@ -133,7 +133,7 @@ test('billing', async t => {
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40]]);
     assert.equal(r.body.credit_rule.includes('one owner record'), true);
     assert.equal(r.body.regrid.available, false);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '16');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '17');
     assert.equal(r.body.data_cost.export_row, 0.02);
     assert.equal(r.body.data_cost.run_overhead, 0.005);
   });
@@ -425,7 +425,7 @@ test('billing', async t => {
     const idx = await L.q`select 1 as x from pg_indexes where indexname = 'credit_ledger_refund_once'`;
     assert.equal(idx.length, 1);
     const ver = await L.q`select value from meta where key = 'schema_version'`;
-    assert.equal(ver[0].value, '16');
+    assert.equal(ver[0].value, '17');
   });
 
   await t.test('a subscriber duplicate refund does not keep the extra bought credits', async () => {
@@ -708,6 +708,58 @@ test('billing', async t => {
       delete process.env.REGRID_MONTHLY_BUDGET_USD;
       APIFY.regrid = null;
     }
+  });
+
+  await t.test('a restricted live key is refused, and an old 100-pack checkout still grants its credits', async () => {
+    const prev = process.env.STRIPE_SECRET_KEY;
+    process.env.STRIPE_SECRET_KEY = 'rk_live_not_used';
+    try {
+      const blocked = await call({ action: 'checkout', sku: 'agent' }, alice);
+      assert.equal(blocked.status, 503);
+      assert.match(blocked.body.error, /live mode/);
+    } finally { process.env.STRIPE_SECRET_KEY = prev; }
+    const gone = await call({ action: 'checkout', sku: 'search100' }, alice);
+    assert.equal(gone.status, 400);
+    const email = 'oldpack@example.com';
+    const token = await signIn(email);
+    const u = (await L.q`select user_id from profiles where email = ${email}`)[0].user_id;
+    const before = (await me(token)).credits;
+    const session = { id: 'cs_test_old100', status: 'complete', payment_status: 'paid', mode: 'payment', metadata: { user_id: u, sku: 'search100' }, client_reference_id: u };
+    assert.equal((await L.fulfillSession(session, u)).ok, true);
+    assert.equal((await me(token)).credits, before + 100);
+    assert.equal((await L.fulfillSession(session, u)).ok, true);
+    assert.equal((await me(token)).credits, before + 100);
+  });
+
+  await t.test('Regrid is not called when the account cannot search', async () => {
+    const token = await signIn('broke@example.com');
+    process.env.REGRID_API_KEY = 'test-regrid-key';
+    APIFY.regridCalls = 0;
+    try {
+      const poor = await call({ action: 'search_start', state: 'TX', city: 'Austin', count: 20 }, token);
+      assert.equal(poor.status, 402);
+      assert.equal(APIFY.regridCalls, 0);
+      const u = (await L.q`select user_id from profiles where email = 'broke@example.com'`)[0].user_id;
+      await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_broke' });
+      await L.q`insert into usage_events (user_id, kind, records, cost_usd) values (${u}, 'search', 0, 0), (${u}, 'search', 0, 0), (${u}, 'search', 0, 0)`;
+      const capped = await call({ action: 'search_start', state: 'TX', city: 'Austin', count: 20 }, token);
+      assert.equal(capped.status, 429);
+      assert.equal(APIFY.regridCalls, 0);
+    } finally { delete process.env.REGRID_API_KEY; }
+  });
+
+  await t.test('two overlapping Regrid searches cannot both pass the record cap', async () => {
+    const token = await signIn('cap@example.com');
+    const u = (await L.q`select user_id from profiles where email = 'cap@example.com'`)[0].user_id;
+    const used = await L.regridRecordsUsed();
+    process.env.REGRID_RECORD_LIMIT = String(used + 5);
+    try {
+      const [a, b] = await Promise.all([L.claimRegridRecords({ id: u }, 4), L.claimRegridRecords({ id: u }, 4)]);
+      assert.equal(a.allowed + b.allowed, 5);
+      if (a.id) await L.settleUsage(a.id, 0, 0);
+      if (b.id) await L.settleUsage(b.id, 0, 0);
+    } finally { delete process.env.REGRID_RECORD_LIMIT; }
+    assert.ok(token);
   });
 
   await t.test('the ledger adds up to every balance', async () => {

@@ -54,7 +54,7 @@ Packs stay $0.25 a credit, so a monthly plan is the cheaper way to buy the same 
 ### D8. Regrid dollars per record
 **Status:** open. Needs the owner.
 
-`REGRID_USD_PER_RECORD` is what we write on each fetched parcel in `usage_events`. The public docs describe a quota, not one retail price per parcel, so the default is 0 and the monthly cap (`REGRID_MONTHLY_BUDGET_USD`) is what stops a live call. Set both in the environment when you have the contract rate. No Regrid call is made from tests, from health, or when the key or the cap is missing.
+`REGRID_USD_PER_RECORD` is what we write on each fetched parcel in `usage_events`. The public docs describe a quota, not one retail price per parcel, so the default is 0. The sandbox is stopped by `REGRID_RECORD_LIMIT` (default 2,000), not by a dollar cap. `REGRID_MONTHLY_BUDGET_USD` applies only when you set it. A missing dollar cap does not turn Regrid off. No Regrid call is made from tests or from health, or when the key is missing.
 
 ## Closed
 
@@ -69,12 +69,12 @@ Packs stay $0.25 a credit, so a monthly plan is the cheaper way to buy the same 
 | Broker edition | $40 / month | 240, proposed, see D7 |
 | Investor edition | $60 / month | 400, proposed, see D7 |
 
-The $25 / $50 / $75 editions and the $25 / 100 pack are removed from the product. Checkout uses test-mode Stripe Price ids from `STRIPE_PRICE_SEARCH20`, `STRIPE_PRICE_SEARCH40`, `STRIPE_PRICE_AGENT`, `STRIPE_PRICE_BROKER`, and `STRIPE_PRICE_INVESTOR`. The app does not create a Stripe Price, and a live secret key is refused. An older test subscription still maps to the same edition name and receives the new allowance on the next paid renewal. Stripe keeps billing whatever Price object that subscription already has until you attach the new test Price.
+The $25 / $50 / $75 editions and the $25 / 100 pack are removed from the product. Checkout uses test-mode Stripe Price ids from `STRIPE_PRICE_SEARCH20`, `STRIPE_PRICE_SEARCH40`, `STRIPE_PRICE_AGENT`, `STRIPE_PRICE_BROKER`, and `STRIPE_PRICE_INVESTOR`. The app does not create a Stripe Price. A live secret key is refused, including a restricted live key (`rk_live_`). A $25 checkout that was already opened still grants its 100 credits if the payment finishes. That pack cannot be bought again. An older test subscription still maps to the same edition name and receives the new allowance on the next paid renewal. Stripe keeps billing whatever Price object that subscription already has until you attach the new test Price.
 
 ### D3. Records source
 **Status:** closed 15 December 2026. The owner approved Regrid as the primary nationwide source, with the current county rolls as fallback.
 
-Nationwide search asks Regrid when `REGRID_API_KEY` is set. The key now in Vercel is a sandbox trial: it expires 14 January 2027, covers a limited set of counties (Regrid's plans page says 7), and allows 2,000 parcel records. `REGRID_RECORD_LIMIT` defaults to 2000. The app stops calling Regrid before that count, and a county outside the sandbox, a used-up trial, or an expired token falls back to the Apify county rolls. The screen says which source was used. New Hampshire GRANIT and Vision stay as the free local path. A dollar cap (`REGRID_MONTHLY_BUDGET_USD`) still applies when you set one. The token is not written to git or to logs.
+Nationwide search asks Regrid when `REGRID_API_KEY` is set. The key now in Vercel is a sandbox trial: it expires 14 January 2027, covers a limited set of counties (Regrid's plans page says 7), and allows 2,000 parcel records. `REGRID_RECORD_LIMIT` defaults to 2000. The app checks sign-in, credits, the daily search cap, and the production switch before it calls Regrid, and it reserves the records it is about to ask for so two searches cannot both slip past the cap. A county outside the sandbox, a used-up trial, or an expired token falls back to the Apify county rolls. A temporary error is not remembered. The screen says which source was used. The same property-type, owner, and absentee filters as the county-roll search are applied before a record is returned. New Hampshire GRANIT and Vision stay as the free local path. A dollar cap (`REGRID_MONTHLY_BUDGET_USD`) still applies when you set one. The token is not written to git or to logs.
 
 Each Regrid parcel is stored by parcel id and pull date in `parcel_cache`. The same filter is not sent to Regrid again. Geometry is not requested and not stored. Every mapped field carries source `Regrid` and the pull date. `usage_events` records kind `regrid` with `REGRID_USD_PER_RECORD` times the number of parcels fetched. That unit price is not published as a single retail number in the docs we read; it stays 0 until you set it. See D8.
 

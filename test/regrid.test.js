@@ -124,6 +124,74 @@ test('a search asks only for the records still left in the trial', async () => {
   assert.match(out.notice, /5/);
 });
 
+test('a normal parcel is not treated as a sandbox failure because of words in the record', async () => {
+  const noisy = JSON.parse(JSON.stringify(feature));
+  noisy.properties.ll_uuid = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  noisy.properties.fields.owner = 'QUOTA EXPIRED OUTSIDE THE TRIAL';
+  const fetchImpl = async () => ({ status: 200, json: async () => ({ parcels: { features: [noisy] } }) });
+  const out = await parcels.searchArea({ state: 'TX', city: 'Austin', land_use: 'vacant' }, 5, { token: 'secret-token', fetchImpl, cache: memoryCache() });
+  assert.equal(out.ok, true);
+  assert.equal(out.parcels.length, 1);
+  assert.equal(out.parcels[0].owner, 'QUOTA EXPIRED OUTSIDE THE TRIAL');
+});
+
+test('a home record keeps the fields the sell score reads, and a filter drops what was not asked for', async () => {
+  const home = {
+    type: 'Feature',
+    properties: {
+      ll_uuid: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+      fields: {
+        owner: 'ACME HOLDINGS LLC', owntype: 'Company', mail_city: 'BOSTON', mail_state2: 'MA',
+        scity: 'AUSTIN', state2: 'TX', usedesc: 'SINGLE FAMILY', yearbuilt: 1990, sqft: 1800,
+        parcelnumb: 'H1', parval: 300000,
+      },
+    },
+  };
+  const fetchImpl = async () => ({ status: 200, json: async () => ({ parcels: { features: [home, feature] } }) });
+  const cache = memoryCache();
+  const homes = await parcels.searchArea({ state: 'TX', city: 'Austin', land_use: 'single_family', owner_type: 'company', absentee_only: true }, 5, { token: 'secret-token', fetchImpl, cache });
+  assert.equal(homes.ok, true);
+  assert.equal(homes.parcels.length, 1);
+  assert.equal(homes.parcels[0].is_home, true);
+  assert.equal(homes.parcels[0].how_acquired, 'llc');
+  assert.equal(homes.parcels[0].owner_type, 'company');
+  assert.equal(homes.parcels[0].absentee, true);
+  const vacant = await parcels.searchArea({ state: 'TX', city: 'Austin', land_use: 'vacant' }, 5, { token: 'secret-token', fetchImpl, cache: memoryCache() });
+  assert.equal(vacant.parcels.length, 1);
+  assert.equal(vacant.parcels[0].is_home, false);
+  assert.equal(vacant.parcels[0].address.includes('MAIN'), true);
+});
+
+test('a temporary Regrid error is not remembered, and a bad token is not called coverage', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return { status: 500, json: async () => ({ error: 'upstream' }) }; };
+  const cache = memoryCache();
+  const first = await parcels.searchArea({ state: 'TX', city: 'Austin' }, 5, { token: 'secret-token', fetchImpl, cache });
+  const second = await parcels.searchArea({ state: 'TX', city: 'Austin' }, 5, { token: 'secret-token', fetchImpl, cache });
+  assert.equal(first.reason, 'error');
+  assert.equal(second.reason, 'error');
+  assert.equal(calls, 2);
+  const bad = await parcels.searchArea({ state: 'NH', city: 'Keene' }, 5, {
+    token: 'secret-token',
+    fetchImpl: async () => ({ status: 403, json: async () => ({ error: 'invalid token' }) }),
+    cache: memoryCache(),
+  });
+  assert.equal(bad.reason, 'error');
+});
+
+test('a failed pull gives the reserved trial records back', async () => {
+  const settled = [];
+  const out = await parcels.searchArea({ state: 'TX', city: 'Austin' }, 4, {
+    token: 'secret-token',
+    fetchImpl: async () => ({ status: 500, json: async () => ({ error: 'upstream' }) }),
+    cache: memoryCache(),
+    claim: async (n) => ({ id: 9, allowed: n }),
+    settle: async (id, records, cost) => { settled.push({ id, records, cost }); },
+  });
+  assert.equal(out.reason, 'error');
+  assert.deepEqual(settled, [{ id: 9, records: 0, cost: 0 }]);
+});
+
 test('a Regrid error is a fallback, not a made-up parcel', async () => {
   process.env.REGRID_MONTHLY_BUDGET_USD = '10';
   process.env.REGRID_USD_PER_RECORD = '0.02';

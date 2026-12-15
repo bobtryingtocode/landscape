@@ -37,14 +37,31 @@ function fallbackNotice(reason) {
   return null;
 }
 
+function errorText(body) {
+  if (!body) return '';
+  if (typeof body === 'string') return body;
+  const bits = [body.error, body.message, body.detail, body.title];
+  if (body.error && typeof body.error === 'object') bits.push(body.error.message, body.error.code);
+  return bits.filter(v => v != null && typeof v !== 'object').join(' ');
+}
+
+// Classify only the error message, never parcel text. A 200 that contains words
+// like "trial" or "quota" in an owner name is still a successful pull.
 function fallbackReason(status, body) {
-  const text = JSON.stringify(body || '').toLowerCase();
+  const code = Number(status) || 0;
+  if (code < 400 && featuresOf(body).length) return null;
+  const text = errorText(body).toLowerCase();
   if (/expir/.test(text)) return 'expired';
-  if (/quota|too many|rate limit|record limit|usage limit|payment required/.test(text) || status === 402 || status === 429) return 'quota';
-  if (/not covered|not available|outside|sandbox|trial|forbidden|no access|unsupported/.test(text) || status === 401 || status === 403 || status === 404) return 'coverage';
-  if (status >= 400) return 'error';
-  if (body && (body.error || body.message) && !featuresOf(body).length) return 'coverage';
+  if (code === 402 || /quota|record limit|usage limit|payment required/.test(text)) return 'quota';
+  if (code === 429) return 'error';
+  if (code < 400) return 'coverage';
+  if (code === 404 || /not covered|not available|no access|unsupported|sandbox|trial/.test(text)) return 'coverage';
+  if (code >= 400) return 'error';
   return null;
+}
+
+function trialTag(token) {
+  return require('crypto').createHash('sha256').update(String(token || '')).digest('hex').slice(0, 12);
 }
 
 function addressKey(address, town, state) {
@@ -114,6 +131,23 @@ function num(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+// Same recorded-name rules as the assessor cards. Nothing here is guessed from age or family status.
+function ownerFacts(owner, price, rawType) {
+  const raw = String(rawType || '').toLowerCase();
+  const o = String(owner || '').toUpperCase();
+  let how = '';
+  if (/ESTATE|HEIRS|ADMINISTRATOR|EXECUTOR/.test(o)) how = 'inherit';
+  else if (/trust/.test(raw) || /TRUST|TRUSTEE|REV TR|\bTR\b/.test(o)) how = 'trust';
+  else if (/compan|corp|llc|business|organ/.test(raw) || /LLC|INC\b|CORP|\bLP\b|LTD|PROPERTIES|HOLDINGS|REALTY/.test(o)) how = 'llc';
+  else if (price === 0) how = 'family';
+  else if (price > 0) how = 'purchase';
+  let owner_type = '';
+  if (/trust/.test(raw) || how === 'trust') owner_type = 'trust';
+  else if (/compan|corp|llc|business|organ/.test(raw) || how === 'llc') owner_type = 'company';
+  else if (/indiv|person/.test(raw) || how === 'inherit' || how === 'family' || how === 'purchase') owner_type = 'individual';
+  return { owner_type, how_acquired: how };
+}
+
 function mapFeature(feature, pulledAt) {
   const props = (feature && feature.properties) || {};
   const f = props.fields || {};
@@ -127,6 +161,18 @@ function mapFeature(feature, pulledAt) {
   const acres = num(f.ll_gisacre != null ? f.ll_gisacre : f.gisacre);
   const saleYear = f.saledate ? parseInt(String(f.saledate).slice(0, 4), 10) : null;
   const useDesc = f.usedesc || f.usecode || '';
+  const facts = ownerFacts(f.owner, num(f.saleprice), f.owntype || f.owner_type);
+  const mailState = String(f.mail_state2 || '').toUpperCase();
+  const siteState = String(f.state2 || '').toUpperCase();
+  const mailCity = String(f.mail_city || '').toUpperCase();
+  const siteCity = String(f.scity || '').toUpperCase();
+  let absentee = null;
+  if (mailState && siteState && mailState !== siteState) absentee = true;
+  else if (mailCity && siteCity && mailCity !== siteCity) absentee = true;
+  else if (mailState && siteState && mailCity && siteCity && mailState === siteState && mailCity === siteCity) absentee = false;
+  const built = num(f.yearbuilt);
+  const sqft = num(f.sqft || f.ll_bldg_footprint_sqft);
+  const isHome = !!(built || sqft) && !/vacant/i.test(useDesc);
   const parcel = {
     parcel_id: String(id),
     address,
@@ -141,8 +187,12 @@ function mapFeature(feature, pulledAt) {
     assessed_land: num(f.landval),
     assessed_improvements: num(f.improvval),
     land_use: useDesc,
-    year_built: num(f.yearbuilt),
-    sqft: num(f.sqft || f.ll_bldg_footprint_sqft),
+    year_built: built,
+    sqft,
+    is_home: isHome,
+    absentee,
+    owner_type: facts.owner_type,
+    how_acquired: facts.how_acquired,
     year_acquired: saleYear > 1800 ? saleYear : null,
     price_paid: num(f.saleprice),
     lat: num(f.lat),
@@ -182,6 +232,6 @@ async function request(url, { token, fetchImpl, timeoutMs = 20000 }) {
 }
 
 module.exports = {
-  BASE, regridConfigured, unitCost, monthlyBudget, recordLimit, statusLabel, fallbackNotice, fallbackReason,
+  BASE, regridConfigured, unitCost, monthlyBudget, recordLimit, statusLabel, fallbackNotice, fallbackReason, trialTag,
   addressKey, queryKey, buildQuery, buildAddress, featuresOf, coverageMiss, mapFeature, request,
 };

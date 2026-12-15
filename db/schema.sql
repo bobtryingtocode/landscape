@@ -279,6 +279,22 @@ create table if not exists usage_events (
 create index if not exists usage_events_created_idx on usage_events (created_at desc);
 create index if not exists usage_events_user_day_idx on usage_events (user_id, kind, created_at desc);
 
+-- Reserve Regrid records before the HTTP call. The lock is held only for this
+-- function, so two searches cannot both read the same remaining count.
+create or replace function claim_regrid_records(p_user uuid, p_want integer, p_limit integer, p_env text)
+returns table (id bigint, allowed integer) language plpgsql set search_path = public as $$
+declare used integer; take integer; new_id bigint;
+begin
+  perform pg_advisory_xact_lock(482013);
+  select coalesce(sum(records), 0)::int into used from usage_events where kind = 'regrid';
+  take := greatest(0, least(p_want, p_limit - used));
+  if take <= 0 then return; end if;
+  insert into usage_events (user_id, kind, records, cost_usd, env)
+    values (p_user, 'regrid', take, 0, p_env)
+    returning usage_events.id into new_id;
+  return query select new_id, take;
+end $$;
+
 -- Renamed plans (before v6: starter / pro / max), and credits held before v6 by accounts with no plan were all bought.
 update profiles set plan = case plan when 'starter' then 'agent' when 'pro' then 'broker' when 'max' then 'investor' else plan end where plan in ('starter', 'pro', 'max');
 update profiles set purchased = credits where plan = 'free' and purchased <> credits;

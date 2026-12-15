@@ -54,7 +54,7 @@ function pricing() {
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -411,6 +411,15 @@ async function regridRecordsUsed() {
   const rows = await q`select coalesce(sum(records), 0)::int as n from usage_events where kind = 'regrid'`;
   return rows[0].n;
 }
+async function claimRegridRecords(user, want) {
+  const limit = regridRecordLimit();
+  const n = Math.max(0, Math.floor(Number(want) || 0));
+  if (!n) return { id: null, allowed: 0 };
+  await ensureSchema();
+  const rows = await sql().query('select id, allowed from claim_regrid_records($1, $2, $3, $4)', [user ? user.id : null, n, limit, vercelEnv()]);
+  if (!rows.length) return { id: null, allowed: 0 };
+  return { id: rows[0].id, allowed: Number(rows[0].allowed) };
+}
 const startOfMonth = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(); };
 const startOfDay = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString(); };
 async function usageSummary() {
@@ -523,7 +532,7 @@ async function stripe(p, body, method) {
   if (!r.ok) throw Object.assign(new Error(`Stripe: ${(j.error && j.error.message) || r.status}`), { stripe: j.error || {}, stripeStatus: r.status });
   return j;
 }
-const stripeMode = () => env('STRIPE_SECRET_KEY').startsWith('sk_live_') ? 'live' : 'test';
+const stripeMode = () => /_live_/.test(env('STRIPE_SECRET_KEY')) ? 'live' : 'test';
 // Checkout uses a test-mode Price id from the environment. Nothing here creates a Stripe Price.
 const LEGACY_LOOKUP = {
   landscape_search20_500: 'search20', landscape_search40_1000: 'search40',
@@ -556,6 +565,8 @@ const iso = secs => secs ? new Date(secs * 1000).toISOString() : null;
 // Safe to run any number of times: the credit refill is keyed to the billing period and happens once per period.
 // Purchases made under the names used before the editions: honour what was actually bought.
 const LEGACY = { starter: 'agent', pro: 'broker', max: 'investor', pack20: 'search20', pack40: 'search40' };
+// The $25 / 100 pack is not for sale. A checkout opened before it was removed still grants what it promised.
+const RETIRED_PACKS = { search100: 100, pack100: 100 };
 // Has the bill for the subscription's current period really been paid? Stripe starts the new period (and keeps the
 // status "active") before it has collected the renewal, so the status alone is not proof of payment.
 async function periodPaid(sub) {
@@ -598,7 +609,16 @@ async function syncSubscription(userId, sub) {
 // A finished Checkout: add the credits for a one-time search, or start the edition. Idempotent on the session id.
 async function fulfillSession(session, expectUserId) {
   const userId = (session.metadata && session.metadata.user_id) || session.client_reference_id;
-  const raw = session.metadata && session.metadata.sku, sku = PLANS[raw] ? raw : (LEGACY[raw] && PLANS[LEGACY[raw]] ? LEGACY[raw] : null); const plan = PLANS[sku];
+  const raw = session.metadata && session.metadata.sku;
+  if (session.mode === 'payment' && raw && RETIRED_PACKS[raw]) {
+    if (!userId) return { ok: false, why: 'not a Landscape checkout' };
+    if (expectUserId && userId !== expectUserId) throw Object.assign(new Error('That payment belongs to a different account.'), { status: 403 });
+    if (session.status !== 'complete' || !['paid', 'no_payment_required'].includes(session.payment_status)) return { ok: false, why: 'payment not finished yet' };
+    await rpc('add_credits', { p_user: userId, p_amount: RETIRED_PACKS[raw], p_reason: 'pack:search100', p_ref: session.id });
+    await q`update profiles set pending_checkouts = array_remove(pending_checkouts, ${session.id}::text) where user_id = ${userId}`;
+    return { ok: true, sku: 'search100' };
+  }
+  const sku = PLANS[raw] ? raw : (LEGACY[raw] && PLANS[LEGACY[raw]] ? LEGACY[raw] : null); const plan = PLANS[sku];
   if (!userId || !plan) return { ok: false, why: 'not a Landscape checkout' };
   if (expectUserId && userId !== expectUserId) throw Object.assign(new Error('That payment belongs to a different account.'), { status: 403 });
   if (session.status !== 'complete' || !['paid', 'no_payment_required'].includes(session.payment_status)) return { ok: false, why: 'payment not finished yet' };
@@ -910,4 +930,4 @@ async function readListingBody(r, signal) {
   return buf;
 }
 
-module.exports = { PLANS, BUNDLED_CREDITS, PRICE_ENV, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, regridBudget, regridRecordLimit, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, regridSpend, regridRecordsUsed, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };
+module.exports = { PLANS, BUNDLED_CREDITS, PRICE_ENV, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, regridBudget, regridRecordLimit, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, regridSpend, regridRecordsUsed, claimRegridRecords, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };

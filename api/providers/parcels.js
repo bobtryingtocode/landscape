@@ -1,5 +1,6 @@
-// Nationwide records: Regrid first, county rolls (Apify) when Regrid is off,
-// over its spend cap, or returns no coverage. Tests pass fetchImpl and cache.
+// Nationwide records: Regrid first. County rolls when Regrid is off, the trial
+// record cap is used up, the county is outside the sandbox, or Regrid errors.
+// A dollar cap applies only when REGRID_MONTHLY_BUDGET_USD is set. Tests pass fetchImpl and cache.
 const regrid = require('./regrid');
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -20,6 +21,7 @@ function dbCache(q) {
 }
 
 async function loadCached(cache, ids) {
+  if (!ids || !ids.length) return [];
   const out = [];
   for (const id of ids) {
     const row = await cache.get(id);
@@ -33,23 +35,38 @@ async function storeAll(cache, parcels) {
   for (const p of parcels) await cache.put(p);
 }
 
+const USE_RE = {
+  vacant: /vacant|land|lot|acre|agric|farm|forest|timber|pasture/i,
+  farm_forest: /agricultur|farm|forest|timber|pasture|grazing|rural/i,
+  single_family: /single family|single-family|sfr|one family/i,
+  residential: /residential|single family|condo|multi|duplex|townho/i,
+  commercial: /commercial|retail|office|industrial|warehouse/i,
+};
+
 function matches(p, q) {
   const minv = parseInt(q.min_value, 10) || 0;
   const maxv = parseInt(q.max_value, 10) || 0;
   if (minv && (p.assessed_total || 0) < minv) return false;
   if (maxv && (p.assessed_total || 0) > maxv) return false;
-  if (q.land_use === 'vacant') {
-    const use = p.land_use || '';
-    const vacant = /vacant|land|lot|acre|agric|farm|forest|timber|pasture/i.test(use) || ((p.assessed_improvements || 0) === 0 && !p.year_built);
-    if (use && !vacant) return false;
+  const use = q.land_use || '';
+  if (use && use !== 'any') {
+    const text = p.land_use || '';
+    const re = USE_RE[use];
+    if (use === 'vacant') {
+      const vacant = (re && re.test(text)) || ((p.assessed_improvements || 0) === 0 && !p.year_built && !p.sqft);
+      if (!vacant) return false;
+    } else if (!re || !re.test(text)) return false;
   }
+  if (q.absentee_only && p.absentee !== true) return false;
+  if (q.owner_type && q.owner_type !== 'any' && p.owner_type !== q.owner_type) return false;
   return true;
 }
 
 function toPublic(p) {
   return {
     address: p.address || '', town: p.town || '', state: p.state || '', zip: p.zip || '', county: p.county || '',
-    owner: p.owner || '', owner_mail: p.owner_mail || '',
+    owner: p.owner || '', owner_mail: p.owner_mail || '', owner_type: p.owner_type || '',
+    absentee: typeof p.absentee === 'boolean' ? p.absentee : null, is_home: !!p.is_home, how_acquired: p.how_acquired || '',
     acres: p.acres, assessed_total: p.assessed_total, assessed_land: p.assessed_land, assessed_improvements: p.assessed_improvements,
     land_use: p.land_use || '', year_built: p.year_built, sqft: p.sqft, year_acquired: p.year_acquired, price_paid: p.price_paid,
     parcel_number: p.parcel_number || p.parcel_id || '',
@@ -59,95 +76,146 @@ function toPublic(p) {
   };
 }
 
+function trialMissId(token) {
+  return 'miss:regrid-trial:' + regrid.trialTag(token);
+}
+
 async function rememberMiss(cache, id, reason) {
-  if (!cache) return;
+  if (!cache || reason === 'error') return;
   await cache.put({ parcel_id: id, address_key: '', source: 'regrid', pulled_at: today(), reason });
 }
 
+async function takeSlot(claim, ask) {
+  if (!claim) return { id: null, allowed: ask };
+  const slot = await claim(ask);
+  const allowed = slot && slot.allowed > 0 ? slot.allowed : 0;
+  return { id: slot && slot.id || null, allowed };
+}
+
+async function release(settle, slot, records, cost) {
+  if (slot && slot.id && settle) await settle(slot.id, records, cost || 0);
+}
+
+function missKey(token, key) {
+  return 'miss:' + regrid.trialTag(token) + ':' + key;
+}
+
 // Returns { ok, parcels, fetched, cost, notice } or { fallback, reason }.
-async function searchArea(q, limit, { token, fetchImpl, cache, monthSpend, recordsUsed = 0, recordLimit = regrid.recordLimit() }) {
+async function searchArea(q, limit, opts) {
+  const { token, fetchImpl, cache, monthSpend, recordsUsed = 0, recordLimit = regrid.recordLimit(), claim, settle } = opts || {};
   if (!token) return { fallback: true, reason: 'unset' };
   const key = regrid.queryKey(q, limit);
   if (cache) {
-    const trial = await cache.get('miss:regrid-trial');
+    const trial = await cache.get(trialMissId(token));
     if (trial && (trial.reason === 'quota' || trial.reason === 'expired')) return { fallback: true, reason: trial.reason, cached: true, notice: regrid.fallbackNotice(trial.reason) };
-    const miss = await cache.get('miss:' + key);
-    if (miss && miss.reason) return { fallback: true, reason: miss.reason, cached: true, notice: regrid.fallbackNotice(miss.reason) };
+    const miss = await cache.get(missKey(token, key));
+    if (miss && miss.reason && miss.reason !== 'error') return { fallback: true, reason: miss.reason, cached: true, notice: regrid.fallbackNotice(miss.reason) };
     const cachedIds = await cache.get(key);
     if (cachedIds && Array.isArray(cachedIds.ids)) {
       const rows = await loadCached(cache, cachedIds.ids);
-      if (rows) return { ok: true, parcels: rows.map(toPublic), fetched: 0, cost: 0, cached: true, notice: 'Regrid records already stored. Nothing was fetched again. Source: Regrid.' };
+      if (rows) {
+        const notice = rows.length
+          ? 'Regrid records already stored. Nothing was fetched again. Source: Regrid.'
+          : 'Regrid records already stored. Nothing was fetched again. None matched those filters.';
+        return { ok: true, parcels: rows.map(toPublic), fetched: 0, cost: 0, cached: true, notice };
+      }
     }
   }
-  const remaining = Math.max(0, recordLimit - (recordsUsed || 0));
-  if (remaining <= 0) return { fallback: true, reason: 'quota', notice: regrid.fallbackNotice('quota') };
-  const ask = Math.min(limit, remaining);
+  let ask = limit;
+  let remaining = limit;
+  if (!claim) {
+    remaining = Math.max(0, recordLimit - (recordsUsed || 0));
+    if (remaining <= 0) return { fallback: true, reason: 'quota', notice: regrid.fallbackNotice('quota') };
+    ask = Math.min(limit, remaining);
+  }
   const budget = regrid.monthlyBudget();
   const costEach = regrid.unitCost();
   if (budget > 0 && (monthSpend || 0) + ask * costEach > budget) return { fallback: true, reason: 'cap', notice: regrid.fallbackNotice('cap') };
+  const slot = await takeSlot(claim, ask);
+  if (slot.allowed <= 0) return { fallback: true, reason: 'quota', notice: regrid.fallbackNotice('quota') };
+  ask = slot.allowed;
+  if (!claim) remaining = Math.max(remaining, ask);
   let response;
   try {
     response = await regrid.request(regrid.buildQuery(q, ask), { token, fetchImpl });
   } catch (e) {
+    await release(settle, slot, 0, 0);
     return { fallback: true, reason: 'error', notice: e && e.name === 'AbortError' ? 'Regrid took too long. County rolls were used instead.' : regrid.fallbackNotice('error') };
   }
   const why = regrid.fallbackReason(response.status, response.body);
   if (why || !regrid.featuresOf(response.body).length) {
     const reason = why || 'coverage';
-    if (reason === 'quota' || reason === 'expired') await rememberMiss(cache, 'miss:regrid-trial', reason);
-    else await rememberMiss(cache, 'miss:' + key, reason);
+    await release(settle, slot, 0, 0);
+    if (reason === 'quota' || reason === 'expired') await rememberMiss(cache, trialMissId(token), reason);
+    else await rememberMiss(cache, missKey(token, key), reason);
     return { fallback: true, reason, notice: regrid.fallbackNotice(reason) };
   }
   const pulled = today();
   const fetchedRows = regrid.featuresOf(response.body).map(f => regrid.mapFeature(f, pulled)).filter(Boolean);
   const parcels = fetchedRows.filter(p => matches(p, q)).slice(0, limit);
-  if (!fetchedRows.length) return { fallback: true, reason: 'coverage' };
+  if (!fetchedRows.length) {
+    await release(settle, slot, 0, 0);
+    return { fallback: true, reason: 'coverage' };
+  }
   for (const p of fetchedRows) p.address_key = regrid.addressKey(p.address, p.town, p.state);
   if (cache) {
     await storeAll(cache, fetchedRows);
-    if (parcels.length) await cache.put({ parcel_id: key, address_key: '', source: 'regrid', pulled_at: pulled, ids: parcels.map(p => p.parcel_id) });
+    await cache.put({ parcel_id: key, address_key: '', source: 'regrid', pulled_at: pulled, ids: parcels.map(p => p.parcel_id) });
   }
   const fetched = fetchedRows.length;
-  const short = ask < limit ? `The Regrid trial has ${remaining} records left, so this search asked for ${ask}.` : null;
+  const cost = Math.round(fetched * costEach * 10000) / 10000;
+  await release(settle, slot, fetched, cost);
+  const left = claim ? ask : remaining;
+  const short = ask < limit ? `The Regrid trial has ${left} records left, so this search asked for ${ask}.` : null;
   const notice = parcels.length ? short : 'Regrid returned parcels, and none matched those filters.';
-  return { ok: true, parcels: parcels.map(toPublic), fetched, cost: Math.round(fetched * costEach * 10000) / 10000, cached: false, notice };
+  return { ok: true, parcels: parcels.map(toPublic), fetched, cost, cached: false, notice, usageId: slot.id };
 }
 
-async function lookupAddress(address, { token, fetchImpl, cache, monthSpend, recordsUsed = 0, recordLimit = regrid.recordLimit() }) {
+async function lookupAddress(address, opts) {
+  const { token, fetchImpl, cache, monthSpend, recordsUsed = 0, recordLimit = regrid.recordLimit(), claim, settle } = opts || {};
   if (!token) return { fallback: true, reason: 'unset' };
   const key = 'addr:' + regrid.addressKey(address, '', '');
   if (cache) {
-    const trial = await cache.get('miss:regrid-trial');
+    const trial = await cache.get(trialMissId(token));
     if (trial && (trial.reason === 'quota' || trial.reason === 'expired')) return { fallback: true, reason: trial.reason, cached: true, notice: regrid.fallbackNotice(trial.reason) };
     const hit = await cache.get(key);
     if (hit && hit.parcel) return { ok: true, parcel: toPublic(hit.parcel), fetched: 0, cost: 0, cached: true };
-    if (hit && hit.reason) return { fallback: true, reason: hit.reason, cached: true, notice: regrid.fallbackNotice(hit.reason) };
+    const tagged = await cache.get(missKey(token, key));
+    if (tagged && tagged.reason && tagged.reason !== 'error') return { fallback: true, reason: tagged.reason, cached: true, notice: regrid.fallbackNotice(tagged.reason) };
   }
-  if ((recordsUsed || 0) >= recordLimit) return { fallback: true, reason: 'quota', notice: regrid.fallbackNotice('quota') };
+  if (!claim && (recordsUsed || 0) >= recordLimit) return { fallback: true, reason: 'quota', notice: regrid.fallbackNotice('quota') };
   const budget = regrid.monthlyBudget();
   const costEach = regrid.unitCost();
   if (budget > 0 && (monthSpend || 0) + costEach > budget) return { fallback: true, reason: 'cap', notice: regrid.fallbackNotice('cap') };
+  const slot = await takeSlot(claim, 1);
+  if (slot.allowed <= 0) return { fallback: true, reason: 'quota', notice: regrid.fallbackNotice('quota') };
   let response;
   try {
     response = await regrid.request(regrid.buildAddress(address), { token, fetchImpl });
   } catch (_) {
+    await release(settle, slot, 0, 0);
     return { fallback: true, reason: 'error', notice: regrid.fallbackNotice('error') };
   }
   const why = regrid.fallbackReason(response.status, response.body);
   if (why || !regrid.featuresOf(response.body).length) {
     const reason = why || 'coverage';
-    if (reason === 'quota' || reason === 'expired') await rememberMiss(cache, 'miss:regrid-trial', reason);
-    else await rememberMiss(cache, key, reason);
+    await release(settle, slot, 0, 0);
+    if (reason === 'quota' || reason === 'expired') await rememberMiss(cache, trialMissId(token), reason);
+    else await rememberMiss(cache, missKey(token, key), reason);
     return { fallback: true, reason, notice: regrid.fallbackNotice(reason) };
   }
   const parcel = regrid.mapFeature(regrid.featuresOf(response.body)[0], today());
-  if (!parcel) return { fallback: true, reason: 'coverage' };
+  if (!parcel) {
+    await release(settle, slot, 0, 0);
+    return { fallback: true, reason: 'coverage' };
+  }
   parcel.address_key = key;
   if (cache) {
     await cache.put(parcel);
     await cache.put({ parcel_id: key, source: 'regrid', pulled_at: parcel.pulled_at, payload: { parcel }, parcel });
   }
-  return { ok: true, parcel: toPublic(parcel), fetched: 1, cost: costEach, cached: false };
+  await release(settle, slot, 1, costEach);
+  return { ok: true, parcel: toPublic(parcel), fetched: 1, cost: costEach, cached: false, usageId: slot.id };
 }
 
 module.exports = { searchArea, lookupAddress, dbCache, toPublic };
