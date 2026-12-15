@@ -127,7 +127,7 @@ label{display:block;font-size:.88rem;font-weight:500;color:var(--muted);margin-b
 .dial .center .num{font-size:4.2rem;line-height:1}
 /* Liquid landing (full-bleed first viewport) */
 body.landing-on{background:#1E3D2E;background-image:none}
-body.landing-on .top,body.landing-on .mnav,body.landing-on .wrap>section:not(#v-home){display:none!important}
+body.landing-on .top,body.landing-on .mnav,body.landing-on .site-foot,body.landing-on .wrap>section:not(#v-home){display:none!important}
 body.landing-on .wrap{max-width:none;padding:0;margin:0}
 #v-home.liquid.on{position:relative;min-height:100svh;overflow:hidden;display:grid;place-items:center;padding:calc(1.2rem + env(safe-area-inset-top)) 1.2rem calc(1.6rem + env(safe-area-inset-bottom))}
 .liquid-stage{position:absolute;inset:0;background:linear-gradient(155deg,#1E3D2E 0%,#2F5A45 38%,#5F8FA0 72%,#D7E4DC 100%);z-index:0}
@@ -160,6 +160,12 @@ body.landing-on .wrap{max-width:none;padding:0;margin:0}
 .liquid-auth label{color:rgba(245,248,245,.78)}
 .liquid-auth input{background:rgba(255,255,255,.9);border-color:transparent}
 .liquid-auth .hint{color:rgba(245,248,245,.72);margin:.55rem 0 0}
+.liquid-auth .legal-links{margin:.65rem 0 0;color:rgba(245,248,245,.78)}
+.liquid-auth .legal-links a{color:#fff;text-decoration:underline;text-underline-offset:.15em}
+.site-foot{margin-top:2rem;padding:1rem 0 0;border-top:1px solid rgba(22,33,28,.1);display:flex;flex-wrap:wrap;gap:.4rem 1rem;font-size:.86rem}
+.site-foot a{color:var(--muted);text-decoration:none}
+.site-foot a:hover{color:var(--pine);text-decoration:underline}
+.legal-links a{font-weight:600}
 .liquid-auth .muted{color:rgba(245,248,245,.7)}
 @keyframes liquidDrift{0%{transform:translate3d(0,0,0) scale(1);border-radius:42% 58% 55% 45%/48% 42% 58% 52%}50%{transform:translate3d(4%,3%,0) scale(1.06);border-radius:58% 42% 48% 52%/45% 55% 45% 55%}100%{transform:translate3d(-2%,5%,0) scale(1.02);border-radius:48% 52% 42% 58%/52% 48% 58% 42%}}
 @keyframes liquidPulse{0%,100%{transform:scale(1);opacity:.4}50%{transform:scale(1.12);opacity:.65}}
@@ -267,6 +273,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
    <div class="row"><div class="field" style="display:flex;align-items:flex-end"><button class="btn glass" id="landSend" type="button" style="width:100%">Email me a sign-in code</button></div></div>
    <div id="landOtp" style="display:none"><div class="row"><div class="field"><label for="land-code">Code from the email</label><input id="land-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn primary" id="landVerify" type="button" style="width:100%">Sign in</button></div></div></div>
    <p class="small hint" id="landHint">Sign in to buy a one-time search or pick an edition. New Hampshire search, scoring, offers and letters are free.</p>
+   <p class="small legal-links">By continuing you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</p>
   </div>
   <div class="land-pricing" id="landPricing" style="display:none">
    <h2>Pricing</h2>
@@ -388,7 +395,8 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
      <div class="oauth-row" id="acctOauth" style="display:flex;flex-direction:column;gap:.45rem;margin-bottom:.7rem"></div>
      <div class="row"><div class="field"><label>Email</label><input id="acct-email" type="email" autocomplete="email" placeholder="you@example.com"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn" id="acctSend" style="width:100%">Email me a sign-in code</button></div></div>
      <div id="otpBox" style="display:none"><div class="row"><div class="field"><label>Code from the email</label><input id="acct-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn" id="acctVerify" style="width:100%">Sign in</button></div></div></div>
-     <p class="small muted" id="acctHint">No password. Use a sign-in button above if one is shown, or email yourself a 6-digit code (it works for 10 minutes).</p></div>
+     <p class="small muted" id="acctHint">No password. Use a sign-in button above if one is shown, or email yourself a 6-digit code (it works for 10 minutes).</p>
+     <p class="small legal-links"><a href="/privacy">Privacy policy</a> · <a href="/terms">Terms of service</a></p></div>
     <div id="acctIn" style="display:none">
      <p class="small" style="margin-bottom:.3rem">Signed in as <b id="acct-who"></b> · <span id="acct-plan"></span> · <b id="acct-credits"></b> credits <button class="btn ghost sm" id="acctOutBtn" type="button">Sign out</button> <button class="btn ghost sm" id="acctPortal" type="button" style="display:none">Manage subscription</button></p>
      <p class="small muted" id="acct-note" style="margin-bottom:.3rem"></p>
@@ -433,6 +441,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
  </div>
 </section>
 
+<footer class="site-foot"><a href="/privacy">Privacy policy</a><a href="/terms">Terms of service</a></footer>
 </main>
 
 <nav class="mnav glass" aria-label="Sections">

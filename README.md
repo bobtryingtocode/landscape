@@ -10,6 +10,8 @@ No build step. `index.html` is the app; `auth-oauth.js` builds the Google sign-i
 
 ```
 index.html              the app (works offline for CSV/demo data)
+privacy.html            public privacy policy (/privacy)
+terms.html              public terms of service (/terms)
 auth-oauth.js           Google / OAuth callback URLs and the owner setup hint (no secrets)
 api/landscape.js        search, assessor lookups, listings, accounts, credits, Stripe, Claude assists
 api/stripe-webhook.js   keeps accounts in step with Stripe: purchases, renewals, plan changes, cancellations
@@ -127,6 +129,7 @@ These steps cannot be done from the repo. Do them in the dashboards, then redepl
      - `landscape://auth/callback` (deep link after the bridge)
      - `https://*.vercel.app/**` (optional, for preview deployments)
 4. **Vercel env** (Project Settings → API on the Supabase project): `SUPABASE_URL=https://glhdrtscwjnfwbzyquii.supabase.co` and `SUPABASE_PUBLISHABLE_KEY` (or `SUPABASE_ANON_KEY`). Public keys only. Never `service_role`, the JWT secret, or the Google client secret. Redeploy after changing env vars.
+5. **Google Auth Platform → Branding / consent screen** (to publish the app): Privacy policy `https://landscape-henna.vercel.app/privacy` and Terms of service `https://landscape-henna.vercel.app/terms`. Both pages are public and do not require sign-in.
 
 GitHub and Apple use the same button row when you enable them the same way. Each provider console must allow the same Supabase callback URI.
 

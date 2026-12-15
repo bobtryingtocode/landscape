@@ -15,6 +15,7 @@ html = html.replace(/if\('serviceWorker' in navigator[^\n]*\n/, '');
 mkdirSync(join(mobile, 'www', 'icons'), { recursive: true });
 writeFileSync(join(mobile, 'www', 'index.html'), html);
 cpSync(join(root, 'auth-oauth.js'), join(mobile, 'www', 'auth-oauth.js'));
+for (const page of ['privacy.html', 'terms.html']) cpSync(join(root, page), join(mobile, 'www', page));
 cpSync(join(root, 'icons'), join(mobile, 'www', 'icons'), { recursive: true });
 if (existsSync(join(root, 'manifest.webmanifest'))) cpSync(join(root, 'manifest.webmanifest'), join(mobile, 'www', 'manifest.webmanifest'));
 console.log('www/ updated → API at', api);
