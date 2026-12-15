@@ -590,6 +590,51 @@ test('billing', async t => {
     assert.match(r.body.jobs[0].notice, /already returned/);
   });
 
+  await t.test('a failure while the result is being saved returns the whole reserve', async () => {
+    const token = await signIn('race-save@example.com');
+    const u = (await L.q`select user_id from profiles where email = 'race-save@example.com'`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_race_save' });
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 20, p_reason: 'nationwide_search', p_ref: 'job/race/1' })).ok, true);
+    const job = await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref) values (${u}, 'export', 'run_race', 'ds_race', 'running', 20, 'job/race/1') returning id`;
+    APIFY.runs.run_race = { status: 'SUCCEEDED', defaultDatasetId: 'ds_race' };
+    APIFY.datasets.ds_race = [
+      { parcel_id: 'R1', situs_address: '1 Race St', situs_city: 'Austin', state: 'TX', owner_name: 'Record A' },
+      { parcel_id: 'R2', situs_address: '2 Race St', situs_city: 'Austin', state: 'TX', owner_name: 'Record B' },
+    ];
+    const real = global.fetch;
+    global.fetch = async (url, opts) => {
+      if (String(url).includes('/datasets/ds_race/')) {
+        await L.q`update searches set status = 'failed', notice = 'raced' where ref = 'job/race/1' and status = 'settling'`;
+      }
+      return real(url, opts);
+    };
+    try {
+      const r = await call({ action: 'search_poll', job: job[0].id }, token);
+      assert.equal(r.status, 502, JSON.stringify(r.body));
+    } finally { global.fetch = real; }
+    assert.equal((await me(token)).credits, 20);
+    const refunds = await L.q`select delta from credit_ledger where user_id = ${u} and ref = 'job/race/1' and reason like 'refund%'`;
+    assert.equal(refunds.length, 1);
+    assert.equal(refunds[0].delta, 20);
+  });
+
+  await t.test('a finished search whose records cannot be read returns the whole reserve', async () => {
+    const token = await signIn('unreadable@example.com');
+    const u = (await L.q`select user_id from profiles where email = 'unreadable@example.com'`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_unreadable' });
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 20, p_reason: 'nationwide_search', p_ref: 'job/unread/1' })).ok, true);
+    await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref, created_at) values (${u}, 'export', 'run_unread', 'ds_unread', 'running', 20, 'job/unread/1', now() - interval '20 minutes')`;
+    APIFY.runs.run_unread = { status: 'SUCCEEDED', defaultDatasetId: 'ds_unread' };
+    const r = await call({ action: 'search_jobs' }, token);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.credits, 20);
+    const failed = r.body.jobs.find(j => j.status === 'failed');
+    assert.ok(failed, JSON.stringify(r.body.jobs));
+    assert.match(failed.notice, /could not be read/);
+    const again = await call({ action: 'search_jobs' }, token);
+    assert.equal(again.body.credits, 20);
+  });
+
   await t.test('listing reads are also limited in the database, per network', async () => {
     const rate = require('../api/rate-limit');
     const ip = '203.0.113.77';

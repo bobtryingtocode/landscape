@@ -214,15 +214,30 @@ async function retryRefund(user, job) {
   if (await hasRefund(user, job.ref)) return;
   await refund(user, job.reserved, job.ref);
 }
-async function failStuck(user, job) {
+async function retryShortRefund(user, job) {
+  if (!job || job.status !== 'done' || L.isOwner(user.email)) return;
+  const reserved = Number(job.reserved) || 0;
+  const charged = Number(job.records) || 0;
+  if (charged >= reserved) return;
+  if (await hasRefund(user, job.ref)) return;
+  await refund(user, reserved - charged, job.ref);
+}
+async function failStuck(user, job, opts = {}) {
   const owner = L.isOwner(user.email);
   const prior = owner ? true : await hasRefund(user, job.ref);
   const notice = owner
     ? 'This search did not finish in time.'
     : (prior
       ? 'This search was interrupted. Unused credits that were already returned stay returned.'
-      : `This search did not finish in time. Your ${job.reserved} reserved credits were returned.`);
-  const claimed = await L.q`update searches set status = 'failed', notice = ${notice}, updated_at = now() where id = ${job.id} and user_id = ${user.id} and status in ('running', 'settling') returning id`;
+      : (opts.force
+        ? `This search finished but the records could not be read. Your ${job.reserved} reserved credits were returned.`
+        : `This search did not finish in time. Your ${job.reserved} reserved credits were returned.`));
+  // A fresh "settling" row is being saved by another request. Only an abandoned one, or a read
+  // that just failed, may be closed here. Closing a fresh one after a partial refund would
+  // keep the rest of the charge, because a second refund for the same search is refused.
+  const claimed = opts.force
+    ? await L.q`update searches set status = 'failed', notice = ${notice}, updated_at = now() where id = ${job.id} and user_id = ${user.id} and status in ('running', 'settling') returning id`
+    : await L.q`update searches set status = 'failed', notice = ${notice}, updated_at = now() where id = ${job.id} and user_id = ${user.id} and (status = 'running' or (status = 'settling' and coalesce(updated_at, created_at) < now() - interval '15 minutes')) returning id`;
   if (!claimed.length) return { claimed: false, notice: null };
   if (!owner && !prior) await refund(user, job.reserved, job.ref);
   return { claimed: true, notice };
@@ -234,12 +249,14 @@ async function finishSucceeded(user, job, run) {
   const parcels = items.map(mapExportRow).filter(Boolean);
   const noticeItem = items.find(i => i.notice_type && i.notice);
   const charged = Math.min(job.reserved, parcels.length);
-  if (charged < job.reserved && !L.isOwner(user.email) && !(await hasRefund(user, job.ref))) await refund(user, job.reserved - charged, job.ref);
   const noticeText = noticeItem ? noticeItem.notice : (parcels.length ? null : 'No parcels matched those filters in that area.');
   const usageId = job.params && job.params.usage_id;
   if (usageId) await L.settleUsage(usageId, parcels.length * L.COST.export_row + L.COST.run_overhead, parcels.length).catch(() => {});
+  // Save first. Unused credits are returned only after the result is stored, so a
+  // concurrent failure can still return the whole reserve instead of the unused part.
   const wrote = await L.q`update searches set status = 'done', records = ${charged}, result = ${JSON.stringify(parcels)}::jsonb, notice = ${noticeText}, updated_at = now() where id = ${job.id} and status = 'settling' returning id`;
   if (!wrote.length) return null;
+  if (charged < job.reserved && !L.isOwner(user.email) && !(await hasRefund(user, job.ref))) await refund(user, job.reserved - charged, job.ref);
   const prof = await L.getProfile(user);
   return { status: 'done', parcels, charged, requested: job.reserved, notice: noticeText, credits: L.isOwner(user.email) ? 999999 : prof.credits };
 }
@@ -253,7 +270,12 @@ async function releaseStuckSearches(user) {
     let run = null;
     if (job.run_id) { try { run = await L.apifyRun(job.run_id); } catch (_) { run = null; } }
     if (run && run.status === 'SUCCEEDED') {
-      try { if (await finishSucceeded(user, job, run)) continue; } catch (_) { continue; }
+      try {
+        if (await finishSucceeded(user, job, run)) continue;
+      } catch (_) {
+        if ((await failStuck(user, job, { force: true })).claimed) n++;
+        continue;
+      }
     }
     if ((await failStuck(user, job)).claimed) n++;
   }
@@ -519,7 +541,10 @@ module.exports = async (req, res) => {
         const u = await requireUser(req);
         const released = await releaseStuckSearches(u);
         const jobs = await L.q`select id, status, reserved, records, notice, ref, created_at from searches where user_id = ${u.id} order by id desc limit 8`;
-        for (const job of jobs) if (job.status === 'failed') await retryRefund(u, job);
+        for (const job of jobs) {
+          if (job.status === 'failed') await retryRefund(u, job);
+          else if (job.status === 'done') await retryShortRefund(u, job);
+        }
         const prof = await L.getProfile(u);
         return res.json({
           released,
@@ -559,7 +584,7 @@ module.exports = async (req, res) => {
         const u = await requireUser(req);
         const rows = await L.q`select * from searches where id = ${parseInt(b.job) || 0} and user_id = ${u.id}`; let job = rows && rows[0];
         if (!job) return res.status(404).json({ error: 'Search not found.' });
-        if (job.status === 'done') return res.json({ status: 'done', parcels: job.result || [], charged: job.records, requested: job.reserved, notice: job.notice || null });
+        if (job.status === 'done') { await retryShortRefund(u, job); return res.json({ status: 'done', parcels: job.result || [], charged: job.records, requested: job.reserved, notice: job.notice || null }); }
         if (job.status === 'failed') { await retryRefund(u, job); return res.status(502).json({ error: job.notice || 'That search failed and your credits were returned.' }); }
         // Another request is writing the result. A claim older than 10 minutes is treated as abandoned.
         if (job.status === 'settling' && job.updated_at && Date.now() - new Date(job.updated_at).getTime() < 10 * 60 * 1000) return res.json({ status: 'running' });
@@ -593,12 +618,21 @@ module.exports = async (req, res) => {
         }
         if (run.status !== 'SUCCEEDED') {
           const notice = `The records source did not finish (${run.status}). Your ${job.reserved} credits were returned.`;
-          const claimed = await L.q`update searches set status = 'failed', records = 0, notice = ${notice}, updated_at = now() where id = ${job.id} and user_id = ${u.id} and status in ('running', 'settling') returning id`;
-          if (claimed.length) await refund(u, job.reserved, job.ref);
-          else {
+          const claimed = await L.q`update searches set status = 'failed', records = 0, notice = ${notice}, updated_at = now() where id = ${job.id} and user_id = ${u.id} and status = 'running' returning id`;
+          if (claimed.length) {
+            if (!L.isOwner(u.email) && !(await hasRefund(u, job.ref))) await refund(u, job.reserved, job.ref);
+          } else {
             const again = (await L.q`select * from searches where id = ${job.id} and user_id = ${u.id}`)[0];
             if (again && again.status === 'done') return res.json(doneBody(again));
             if (again && again.status === 'failed') { await retryRefund(u, again); return res.status(502).json({ error: again.notice || notice }); }
+            if (again && again.status === 'settling') {
+              const age = Date.now() - new Date(again.updated_at || again.created_at).getTime();
+              if (age > STUCK_MS) {
+                const out = await failStuck(u, again);
+                if (out.claimed) return res.status(502).json({ error: out.notice });
+              }
+              return res.json({ status: 'running' });
+            }
           }
           const usageId = job.params && job.params.usage_id;
           if (usageId) await L.settleUsage(usageId, L.COST.run_overhead, 0).catch(() => {});

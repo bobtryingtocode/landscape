@@ -13,7 +13,9 @@ Plain-language notes for the owner. Newest cycle at the top.
 
 **Follow-up.** The cycle 1 review fixes are on this branch too. A duplicate refund gives back only the extra bought credits that are still on the account, so money already spent stays spent, and the bought balance cannot sit above the total. A paid plan that already lost the duplicate rows is corrected too. Listings addresses are sent without IPv6 brackets and without using an IP as a TLS name. The database setup version moved forward so a database that already applied the previous setup still picks this up.
 
-**What was tested.** 58 automated tests passed, including billing against Postgres. Syntax check passed. The app was opened at desktop and phone widths: the sample scores still load, and the nationwide form explains the reserve before anyone searches.
+**Follow-up on searches.** A nationwide search returns unused credits only after the result is saved. If that save loses to a failure, the whole reserve comes back. If the records source says it finished but the rows cannot be read, the search is marked failed and the reserve comes back.
+
+**What was tested.** 60 automated tests passed, including billing against Postgres. Syntax check passed. The app was opened at desktop and phone widths: the sample scores still load, and the nationwide form explains the reserve before anyone searches.
 
 **What is next.** Signing in and searching the US still wait on the production keys. After that, the next product gap is putting a source and a date on every number, and sold comps that come from a real source.
 
