@@ -6,13 +6,15 @@ Property research for land buyers and agents: find parcels, see who owns them, s
 - **Across the U.S.:** owner, mailing address, acreage, assessed values and last sale read straight from county assessor rolls and state tax-roll feeds through Apify (528 counties in 22 states for area searches — FL, MA, CT, NJ, NY, NC, WI, MN, MT, AR statewide, plus the big metro counties — and 2,100+ counties for single-address lookups). Sold as credits (1 credit = 1 parcel record).
 - **Listings:** paste any public listings page (LandWatch, Realtor.com, a brokerage search) and the app merges address + asking price into your list.
 
-No build step. `index.html` is the whole app; `api/` holds three Vercel serverless functions (`landscape`, `stripe-webhook`, `health`); the database is Postgres on Supabase (Neon also works), connected to the project with one click in Vercel.
+No build step. `index.html` is the app; `auth-oauth.js` builds the Google sign-in callback URLs; `api/` holds the Vercel serverless functions (`landscape`, `stripe-webhook`, `health`, `auth-native-callback`); the database is Postgres on Supabase (Neon also works), connected to the project with one click in Vercel.
 
 ```
-index.html              the app (single file, works offline for CSV/demo data)
+index.html              the app (works offline for CSV/demo data)
+auth-oauth.js           Google / OAuth callback URLs and the owner setup hint (no secrets)
 api/landscape.js        search, assessor lookups, listings, accounts, credits, Stripe, Claude assists
 api/stripe-webhook.js   keeps accounts in step with Stripe: purchases, renewals, plan changes, cancellations
 test/billing.test.js    the whole paid path against a real Postgres (TEST_DATABASE_URL=… npm test)
+test/oauth.test.js      Google authorize URL and callback allow-list (no database)
 api/health.js           connection check: database, Apify, email, Stripe, Anthropic, nationwide
 api/_lib.js             shared helpers (Postgres via Supabase or Neon, sign-in codes, Stripe, Apify, plan table)
 db/schema.sql           tables and functions — applied automatically on first use
@@ -98,33 +100,39 @@ Import this repo, then add these environment variables and redeploy:
 | `FREE_CREDITS` | Optional. Credits a brand-new account starts with (default 0) |
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude deal briefs and letter polish on the parcel detail page. Create one at console.anthropic.com |
 | `ANTHROPIC_MODEL` | Optional. Claude model id (default `claude-sonnet-4-5`) |
-| `SUPABASE_URL` | Supabase project URL (Project Settings → API). Required for Google / GitHub / Apple OAuth |
-| `SUPABASE_ANON_KEY` | Supabase anon or publishable key (safe in the browser). Required with `SUPABASE_URL`. Never put `service_role` here |
-| `SUPABASE_PUBLISHABLE_KEY` | Optional alias for the publishable key (`sb_publishable_…`) if you prefer that name over `SUPABASE_ANON_KEY` |
-| `SUPABASE_AUTH_PROVIDERS` | Optional. Comma list of enabled OAuth providers (default `google,github,apple`) |
+| `SUPABASE_URL` | Supabase project URL (`https://glhdrtscwjnfwbzyquii.supabase.co`). Required for Google sign-in |
+| `SUPABASE_PUBLISHABLE_KEY` | Publishable key (`sb_publishable_…`). Preferred. Safe in the browser. Never put `service_role` or the Google client secret here |
+| `SUPABASE_ANON_KEY` | Legacy anon JWT. Used only if `SUPABASE_PUBLISHABLE_KEY` is unset |
+| `SUPABASE_AUTH_PROVIDERS` | Optional. Comma list of providers to offer (default `google,github,apple`). A provider still has to be enabled in the Supabase dashboard |
 
-### 3b. Supabase Auth (OAuth)
-This app is a static `index.html` + Vercel functions (not Next.js), so sessions are Landscape bearer tokens in `localStorage`, not `@supabase/ssr` cookies. The browser uses Supabase Auth only for the OAuth PKCE dance, then the API verifies the access token and creates a row in `sessions`.
+### 3b. Google sign-in setup
 
-**Dashboard settings (cannot be faked in code):**
+The app already calls `supabase.auth.signInWithOAuth({ provider: 'google' })` with PKCE, exchanges the code on return, stores a 90-day Landscape session, shows the signed-in account, and signs out. **Continue with Google** stays hidden until the Google provider is actually enabled — Auth’s `/auth/v1/authorize` returns `provider is not enabled` until then, and the landing card explains why.
 
-1. Supabase → **Authentication → Providers**: turn on Google, GitHub, and/or Apple and paste each provider’s client id/secret (from Google Cloud / GitHub / Apple Developer). Until a provider is toggled **on** here, `/auth/v1/authorize` returns `provider is not enabled` and the app hides that button after probing Auth settings.
-2. Authentication → **URL configuration**:
-   - **Site URL:** your production origin (e.g. `https://landscape-henna.vercel.app` or your custom domain).
-   - **Redirect URLs** (allowlist these exact patterns):
+These steps cannot be done from the repo. Do them in the dashboards, then redeploy is not required for the provider toggle (the app probes Auth settings on each load). Vercel already needs `SUPABASE_URL` and a publishable or anon key (step 4) before the probe can succeed.
+
+1. **Google Cloud → Google Auth Platform → Clients → Create client.** Application type: **Web application**.
+   - **Authorized redirect URI** (paste exactly): `https://glhdrtscwjnfwbzyquii.supabase.co/auth/v1/callback`
+   - **Authorized JavaScript origins:** `https://landscape-henna.vercel.app` and, for local dev, `http://localhost:3000`
+   - Copy the client ID and client secret. Do not commit them and do not put them in Vercel.
+2. **Supabase → Authentication → Providers → Google.** Enable Google and paste that client ID and secret. Project: [landscape](https://supabase.com/dashboard/project/glhdrtscwjnfwbzyquii) (`glhdrtscwjnfwbzyquii`, us-east-1).
+3. **Supabase → Authentication → URL configuration.**
+   - **Site URL:** `https://landscape-henna.vercel.app` (or your custom domain).
+   - **Redirect URLs** (allow-list):
      - `https://landscape-henna.vercel.app/**`
      - `https://landscape-henna.vercel.app/?auth=callback`
-     - `https://landscape-henna.vercel.app/api/auth-native-callback` (iPhone Capacitor OAuth bridge)
+     - `http://localhost:3000/**`
+     - `http://127.0.0.1:3000/**`
+     - `https://landscape-henna.vercel.app/api/auth-native-callback` (iPhone Capacitor bridge)
      - `landscape://auth/callback` (deep link after the bridge)
-     - `http://localhost:3000/**` (local static serve, if you use one)
-     - `https://*.vercel.app/**` (optional, for Vercel preview deployments)
-3. In each provider console, allow Supabase’s callback: `https://<project-ref>.supabase.co/auth/v1/callback` (for this project: `https://glhdrtscwjnfwbzyquii.supabase.co/auth/v1/callback`).
-4. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEY`) in Vercel from Project Settings → API — **anon/publishable only**, never `service_role` — then redeploy.
-5. For **email codes**: Resend Marketplace + optional verified `MAIL_FROM` domain (see step 1). Without Resend, only `OWNER_EMAILS` can sign in (code shown in-app).
+     - `https://*.vercel.app/**` (optional, for preview deployments)
+4. **Vercel env** (Project Settings → API on the Supabase project): `SUPABASE_URL=https://glhdrtscwjnfwbzyquii.supabase.co` and `SUPABASE_PUBLISHABLE_KEY` (or `SUPABASE_ANON_KEY`). Public keys only. Never `service_role`, the JWT secret, or the Google client secret. Redeploy after changing env vars.
 
-**How it behaves in the app:** The landing page and Account card show **Continue with …** only for providers that are live in Auth settings. After OAuth, the app exchanges the Supabase access token for a Landscape session (same 90-day `sessions` table as email codes) and links `profiles.auth_user_id` to `auth.users.id`. On the **iPhone app**, OAuth opens `@capacitor/browser`, returns through `/api/auth-native-callback` → `landscape://auth/callback`, then finishes the same session exchange. Email 6-digit codes still work when Resend is configured — OAuth is additive.
+GitHub and Apple use the same button row when you enable them the same way. Each provider console must allow the same Supabase callback URI.
 
-**Production snippet hook:** if you have a provider-console or dashboard snippet to paste for go-live (client IDs, Apple Services ID, custom redirect allowlist, etc.), apply it in the Supabase / Google / GitHub / Apple consoles — it is not stored in this repo. Leave secrets out of git and chat; set them in those dashboards and in Vercel env.
+**How the app behaves.** This is a static page plus Vercel functions, not Next.js, so the browser does not use `@supabase/ssr` cookies. Supabase Auth runs the Google PKCE dance only. The API then checks the access token with Auth (`/auth/v1/user`), requires a verified email, and inserts the same `sessions` row email codes use. The nav and Account card follow that session. Nationwide search, checkout, and Claude assists call `requireUser` and refuse a missing session. Sign out deletes the Landscape session and calls `supabase.auth.signOut()`. On the iPhone app, OAuth opens `@capacitor/browser`, returns through `/api/auth-native-callback` → `landscape://auth/callback`, and finishes the same exchange. The PKCE verifier stays in the app webview that started the flow; a raw `access_token` on a deep link is ignored.
+
+Local check without Google credentials: `npm test` (the OAuth file does not need a database). To hit the live authorize endpoint as well: `OAUTH_LIVE=1 SUPABASE_PUBLISHABLE_KEY=… npm test -- test/oauth.test.js`. Until step 2 is done, that probe should return `provider is not enabled`.
 
 ### 4. Stripe (payments)
 1. In Stripe → Developers → API keys, copy the **Secret key** and add it in Vercel as `STRIPE_SECRET_KEY`. Redeploy. That alone turns purchases on: the products and prices create themselves in Stripe the first time each one is bought, and a purchase is confirmed the moment the customer returns from checkout.
@@ -155,7 +163,7 @@ Add `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_MODEL`) in Vercel, then redep
 ## Sign-in
 Two paths, same Landscape session:
 
-1. **Supabase OAuth** — Google, GitHub, or Apple (when `SUPABASE_URL` + `SUPABASE_ANON_KEY` are set and the provider is enabled in Supabase Auth).
+1. **Supabase OAuth** — Google (and GitHub or Apple if you enable them). Needs `SUPABASE_URL` plus `SUPABASE_PUBLISHABLE_KEY` or `SUPABASE_ANON_KEY`, and the provider switched on in Supabase Auth. See [Google sign-in setup](#3b-google-sign-in-setup).
 2. **Email code** — 6 digits, 10-minute life, 5 tries (Resend).
 
 The app keeps a 90-day session token. Sessions are revoked by "Sign out" or by deleting rows from `sessions`. The liquid landing page is the first viewport; signed-in users skip into the app.

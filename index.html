@@ -14,6 +14,7 @@
 <meta name="description" content="Research land and homes on and off the market, rate every deal, score how likely an owner is to sell, and build creative offers.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap" rel="stylesheet">
+<script src="auth-oauth.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js" integrity="sha384-z2hqtpr/vSDZ8zSjLOiNgnR/mpU799AD93s6rvkNJLI6Hl0YlKXEhDtREzNT749S" crossorigin="anonymous" defer></script>
 <style>
 /* Palette + Liquid Glass tokens (pine/ochre, Fraunces/Figtree) */
@@ -828,7 +829,7 @@ function authErrorMessage(err,kind){
   if(/no email|email we can use|not verified|email_not_confirmed|confirmed_at/.test(low))
     return 'That account has no verified email we can use. Allow email access for the provider, or sign in with an email code instead.';
   if(/supabase auth is not configured|anon_key|supabase_url/.test(low))
-    return 'OAuth is not configured on the server yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in Vercel, enable providers in Supabase Auth, and redeploy.';
+    return 'OAuth is not configured on the server yet. Add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY (or SUPABASE_ANON_KEY) in Vercel, enable providers in Supabase Auth, and redeploy.';
   if(/resend|sign-in emails are not/.test(low))
     return 'Email codes are off until RESEND_API_KEY is set in Vercel (and a verified MAIL_FROM domain for real customers).';
   if(/network|failed to fetch|load failed|offline/.test(low))
@@ -841,7 +842,7 @@ function oauthButtonHtml(provider,extraClass){const label=OAUTH_LABEL[provider]|
 function paintOauthButtons(){
   const providers=(AUTH_CFG&&AUTH_CFG.enabled&&AUTH_CFG.providers)||[];
   const land=$('#oauthButtons'),acct=$('#acctOauth');
-  const why=(AUTH_CFG&&AUTH_CFG.why)||'OAuth is off until providers are enabled in Supabase Auth (Authentication → Providers) and SUPABASE_URL + SUPABASE_ANON_KEY are set in Vercel.';
+  const why=(AUTH_CFG&&AUTH_CFG.why)||'OAuth is off until providers are enabled in Supabase Auth (Authentication → Providers) and SUPABASE_URL plus a publishable or anon key are set in Vercel.';
   const empty='<p class="small muted">'+esc(why)+(NATIVE?' Email codes still work in the iPhone app.':'')+'</p>';
   const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):empty;
   if(land)land.innerHTML=html;
@@ -858,22 +859,12 @@ function getSupabase(){
   SB=lib.createClient(AUTH_CFG.url,AUTH_CFG.anonKey,{auth:{detectSessionInUrl:false,persistSession:true,flowType:'pkce',storage:window.localStorage}});
   return SB;
 }
+function oauthLib(){if(window.LandscapeOAuth)return window.LandscapeOAuth;throw new Error('Sign-in script failed to load. Refresh and try again.')}
 function oauthRedirectTo(){
-  if(NATIVE){
-    const o=hostedOrigin();
-    if(!o)throw new Error('Rebuild the iPhone app with LANDSCAPE_API set to your hosted site so OAuth can return to Landscape.');
-    return o+'/api/auth-native-callback';
-  }
-  return location.origin+location.pathname.replace(/\/?$/,'/')+'?auth=callback';
+  return oauthLib().callbackUrl({native:!!NATIVE,origin:location.origin,hostedOrigin:hostedOrigin()});
 }
 function parseAuthCallback(url){
-  let u;try{u=new URL(url,location.href)}catch(_){return {error:'Invalid sign-in return link'}}
-  const q=u.searchParams;
-  const hash=u.hash?new URLSearchParams(u.hash.replace(/^#/,'')):new URLSearchParams();
-  const err=q.get('error')||hash.get('error');
-  const desc=q.get('error_description')||hash.get('error_description')||q.get('error_code')||hash.get('error_code');
-  if(err)return {error:desc||err,error_code:err};
-  return {code:q.get('code')||hash.get('code'),access_token:hash.get('access_token')||q.get('access_token'),refresh_token:hash.get('refresh_token')||q.get('refresh_token')};
+  return oauthLib().parseAuthReturn(url,location.href);
 }
 async function finishOauthSession(accessToken){
   const j=await api({action:'login_oauth',access_token:accessToken});

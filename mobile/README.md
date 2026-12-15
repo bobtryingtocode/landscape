@@ -24,7 +24,7 @@ for assessor cards and checkout, the share sheet, and a return link after checko
 ```
 npm run ios
 ```
-copies `../index.html` into the app, points it at your hosted API (`LANDSCAPE_API=https://… npm run ios` to override),
+copies `../index.html` and `../auth-oauth.js` into the app, points it at your hosted API (`LANDSCAPE_API=https://… npm run ios` to override),
 syncs native plugins and opens Xcode. Press ▶ again.
 
 ## App Store notes
