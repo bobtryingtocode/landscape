@@ -121,19 +121,37 @@ const normEmail = e => String(e || '').trim().toLowerCase();
 const validEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 const isOwner = email => env('OWNER_EMAILS').toLowerCase().split(/[,\s]+/).filter(Boolean).includes(normEmail(email));
 
+async function userFromProfileRow(row) {
+  let plan = row.plan;
+  // The paid month has run out: check with Stripe before this request is given the edition's limits, features or
+  // monthly credits, so an ended subscription loses them on every action, not only when the account screen is opened.
+  if (row.lapsed) { const prof = await refreshSubscription(await getProfile({ id: row.user_id })).catch(() => null); if (prof) plan = prof.plan; }
+  return { id: row.user_id, email: row.email, plan };
+}
+
 async function userFromReq(req) {
   // Returns {id, email, plan}; plan feeds the per-plan limits.
+  // Accepts either a Landscape session token (from email code or login_oauth exchange) or a live Supabase Auth
+  // access token / JWT — so checkout and the billing portal can authenticate with the user's Supabase session.
   const h = req.headers.authorization || req.headers.Authorization || '';
   const token = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
   if (!token || token.length < 20) return null;
   const rows = await q`select s.user_id, p.email, p.plan, (p.stripe_subscription_id is not null and p.renews_at < now() and (p.synced_at is null or p.synced_at < now() - interval '1 minute')) as lapsed from sessions s join profiles p on p.user_id = s.user_id where s.token_hash = ${sha256(token)} and s.expires_at > now()`;
-  if (!rows.length) return null;
-  q`update sessions set last_seen = now() where token_hash = ${sha256(token)}`.catch(() => {});
-  let plan = rows[0].plan;
-  // The paid month has run out: check with Stripe before this request is given the edition's limits, features or
-  // monthly credits, so an ended subscription loses them on every action, not only when the account screen is opened.
-  if (rows[0].lapsed) { const prof = await refreshSubscription(await getProfile({ id: rows[0].user_id })).catch(() => null); if (prof) plan = prof.plan; }
-  return { id: rows[0].user_id, email: rows[0].email, plan };
+  if (rows.length) {
+    q`update sessions set last_seen = now() where token_hash = ${sha256(token)}`.catch(() => {});
+    return userFromProfileRow(rows[0]);
+  }
+  // No Landscape session: treat the Bearer token as a Supabase Auth access token when Auth is configured.
+  try {
+    const body = await fetchSupabaseUser(token);
+    if (!body) return null;
+    if (!(body.email_confirmed_at || body.confirmed_at)) return null;
+    const prof = await linkProfileFromSupabaseUser(body);
+    const lapsed = !!(prof.stripe_subscription_id && prof.renews_at && new Date(prof.renews_at) < new Date() && (!prof.synced_at || (Date.now() - new Date(prof.synced_at).getTime()) > 60e3));
+    return userFromProfileRow({ user_id: prof.user_id, email: prof.email, plan: prof.plan, lapsed });
+  } catch (_) {
+    return null;
+  }
 }
 async function getProfile(user) {
   const rows = await q`select * from profiles where user_id = ${user.id}`;
@@ -213,10 +231,11 @@ async function getSupabaseAuthConfig() {
   };
 }
 
-async function loginWithSupabase(accessToken) {
-  const cfg = await getSupabaseAuthConfig();
-  if (!cfg.configured) throw Object.assign(new Error('Supabase Auth is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in Vercel, enable OAuth providers in Supabase Auth, then redeploy.'), { status: 503 });
-  if (!cfg.enabled) throw Object.assign(new Error(cfg.why || 'No OAuth providers are enabled in Supabase Auth yet.'), { status: 503 });
+async function fetchSupabaseUser(accessToken) {
+  // Verify the access token with Supabase Auth. Returns the Auth user JSON, or null if Auth is not configured.
+  // Throws with .status 401 when the token is rejected.
+  const cfg = supabaseAuthConfig();
+  if (!cfg.configured) return null;
   const token = String(accessToken || '').trim();
   if (!token || token.length < 20) throw Object.assign(new Error('Missing Supabase access token.'), { status: 400 });
   const r = await fetch(`${cfg.url}/auth/v1/user`, {
@@ -227,6 +246,11 @@ async function loginWithSupabase(accessToken) {
     const msg = body && (body.msg || body.error_description || body.error) || `Supabase Auth rejected the session (${r.status})`;
     throw Object.assign(new Error(String(msg)), { status: 401 });
   }
+  return body;
+}
+
+async function linkProfileFromSupabaseUser(body) {
+  // Map a verified Supabase Auth user onto a Landscape profile (auth.users.id → profiles.auth_user_id).
   // Identity comes from Auth's verified user record — never authorize from user_metadata (user-editable).
   const email = normEmail(body.email);
   if (!validEmail(email)) throw Object.assign(new Error('That OAuth account has no email we can use. Allow email access for the provider in Supabase Auth.'), { status: 400 });
@@ -252,9 +276,29 @@ async function loginWithSupabase(accessToken) {
       if (refreshed[0]) prof = refreshed[0];
     }
   }
+  return prof;
+}
+
+async function loginWithSupabase(accessToken) {
+  const cfg = await getSupabaseAuthConfig();
+  if (!cfg.configured) throw Object.assign(new Error('Supabase Auth is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in Vercel, enable OAuth providers in Supabase Auth, then redeploy.'), { status: 503 });
+  if (!cfg.enabled) throw Object.assign(new Error(cfg.why || 'No OAuth providers are enabled in Supabase Auth yet.'), { status: 503 });
+  const body = await fetchSupabaseUser(accessToken);
+  if (!body) throw Object.assign(new Error('Supabase Auth is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in Vercel, then redeploy.'), { status: 503 });
+  const prof = await linkProfileFromSupabaseUser(body);
   const sessionToken = await createSessionForProfile(prof);
   // app_metadata.provider is server-set; used for display only — not for authorization.
   return { token: sessionToken, profile: prof, provider: (body.app_metadata && body.app_metadata.provider) || 'oauth' };
+}
+
+// Create (or reuse) the Stripe Customer for this Landscape profile, stamping both Landscape and Supabase ids in metadata.
+async function ensureStripeCustomer(prof, user) {
+  if (prof.stripe_customer_id) return prof.stripe_customer_id;
+  const metadata = { landscape_user_id: String(user.id) };
+  if (prof.auth_user_id) metadata.auth_user_id = String(prof.auth_user_id);
+  const made = await stripe('customers', { email: user.email, metadata });
+  await q`update profiles set stripe_customer_id = ${made.id}, updated_at = now() where user_id = ${user.id}`;
+  return made.id;
 }
 
 // Sign-in code: 6 digits, 10 minutes, 5 tries, at most 5 codes per address per hour.
@@ -604,4 +648,4 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };
+module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };

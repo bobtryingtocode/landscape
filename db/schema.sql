@@ -2,6 +2,9 @@
 -- The API applies this file itself (every statement is idempotent) whenever SCHEMA_VERSION in api/_lib.js
 -- is newer than the database's, so you never have to run it by hand. Kept here so you can read what the database holds.
 
+-- Billing identity: profiles.user_id is Landscape's account id; auth_user_id links to Supabase Auth
+-- (auth.users.id) when the user signed in with OAuth; stripe_customer_id / stripe_subscription_id
+-- mirror Stripe. Checkout and the billing portal authenticate with a Landscape session or a Supabase JWT.
 create table if not exists profiles (
   user_id uuid primary key default gen_random_uuid(),
   email text not null unique,
