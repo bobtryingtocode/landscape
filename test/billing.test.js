@@ -10,7 +10,7 @@ const DB = process.env.TEST_DATABASE_URL;
 if (!DB) { test('billing (skipped: set TEST_DATABASE_URL to run)', { skip: true }, () => {}); return; }
 
 for (const k of ['POSTGRES_URL', 'DATABASE_URL', 'POSTGRES_URL_NON_POOLING', 'DATABASE_URL_UNPOOLED']) delete process.env[k];
-Object.assign(process.env, { SUPABASE_DB_URL: DB, STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', OWNER_EMAILS: 'owner@example.com', APP_URL: 'https://app.test', ANTHROPIC_API_KEY: 'sk-ant-fake', SUPABASE_URL: 'https://auth.test', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', FREE_CREDITS: '' });
+Object.assign(process.env, { SUPABASE_DB_URL: DB, STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', OWNER_EMAILS: 'owner@example.com', APP_URL: 'https://app.test', ANTHROPIC_API_KEY: 'sk-ant-fake', SUPABASE_URL: 'https://auth.test', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', FREE_CREDITS: '', APIFY_TOKEN: 'apify_test' });
 
 // ---------- stand-in for Stripe ----------
 const S = { prices: [], sessions: {}, subs: {}, invoices: {}, customers: {}, calls: [], n: 0, failNext: null };
@@ -66,6 +66,7 @@ function pay(sessionId, { paid = true } = {}) {
   return s;
 }
 const AUTH = { users: {} };
+const APIFY = { delayMs: 0, runs: {}, datasets: {} };
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
 global.fetch = async (url, opts = {}) => {
   const u = new URL(url); const method = opts.method || 'GET';
@@ -76,6 +77,14 @@ global.fetch = async (url, opts = {}) => {
     return json(204, {});
   }
   if (u.hostname === 'api.anthropic.com') return json(200, { model: 'claude-test', content: [{ type: 'text', text: '## Property\nok' }] });
+  if (u.hostname === 'api.apify.com') {
+    if (APIFY.delayMs) await new Promise(r => setTimeout(r, APIFY.delayMs));
+    const run = u.pathname.match(/\/actor-runs\/([^/?]+)/);
+    if (run) return APIFY.runs[run[1]] ? json(200, { data: APIFY.runs[run[1]] }) : json(404, { error: { message: 'no run' } });
+    const ds = u.pathname.match(/\/datasets\/([^/]+)\/items/);
+    if (ds) return APIFY.datasets[ds[1]] ? json(200, APIFY.datasets[ds[1]]) : json(404, { error: { message: 'no dataset' } });
+    return json(404, { error: { message: 'unknown apify ' + u.pathname } });
+  }
   throw new Error('unexpected fetch ' + url);
 };
 
@@ -113,7 +122,7 @@ test('billing', async t => {
     const r = await call({ action: 'plans' });
     assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
     assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '7');
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '8');
   });
 
   await t.test('Google sign-in through Supabase opens a session and only offers providers that are switched on; an unverified or unknown token is refused', async () => {
@@ -353,6 +362,34 @@ test('billing', async t => {
     assert.equal((await call(Object.assign({ action: 'ai_proposal' }, body), gina)).status, 402);
     const row = (await L.q`select plan, credits from profiles where email = 'gina@example.com'`)[0];
     assert.equal(row.plan, 'free'); assert.equal(row.credits, 0);
+  });
+
+  await t.test('two polls at the end of a search refund unused credits once', async () => {
+    const pat = await signIn('pat@example.com');
+    const u = (await L.q`select user_id from profiles where email = 'pat@example.com'`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 20, p_reason: 'pack:search20', p_ref: 'cs_test_pat_pack' });
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 20, p_reason: 'nationwide_search', p_ref: 'job/pat/1' })).ok, true);
+    const job = await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref) values (${u}, 'export', 'run_pat', 'ds_pat', 'running', 20, 'job/pat/1') returning id`;
+    APIFY.delayMs = 150;
+    APIFY.runs.run_pat = { status: 'SUCCEEDED', defaultDatasetId: 'ds_pat' };
+    APIFY.datasets.ds_pat = [
+      { parcel_id: 'A1', situs_address: '1 Oak St', situs_city: 'Austin', state: 'TX', owner_name: 'Record A' },
+      { parcel_id: 'A2', situs_address: '2 Oak St', situs_city: 'Austin', state: 'TX', owner_name: 'Record B' },
+    ];
+    const [a, b] = await Promise.all([
+      call({ action: 'search_poll', job: job[0].id }, pat),
+      call({ action: 'search_poll', job: job[0].id }, pat),
+    ]);
+    APIFY.delayMs = 0;
+    assert.ok([a.status, b.status].every(s => s === 200), JSON.stringify([a.body, b.body]));
+    // 20 reserved, 2 records returned, 18 refunded. A second refund would leave 36.
+    assert.equal((await me(pat)).credits, 18);
+    const again = await call({ action: 'search_poll', job: job[0].id }, pat);
+    assert.equal(again.status, 200);
+    assert.equal(again.body.status, 'done');
+    assert.equal((await me(pat)).credits, 18);
+    const refunds = await L.q`select count(*)::int as n from credit_ledger where user_id = ${u} and ref = 'job/pat/1' and reason like 'refund%'`;
+    assert.equal(refunds[0].n, 1);
   });
 
   await t.test('the ledger adds up to every balance', async () => {

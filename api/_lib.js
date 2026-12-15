@@ -1,6 +1,8 @@
 // Shared helpers for the Landscape API: Postgres on Supabase or Neon (accounts, credits, sessions), email codes, Stripe, Apify, plans.
 const crypto = require('crypto');
+const dns = require('dns');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 const { neon } = require('@neondatabase/serverless');
 
@@ -35,7 +37,7 @@ function pricing() {
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -648,4 +650,104 @@ async function apifyRunSync(actor, input, opts = {}) {
   return Array.isArray(j) ? j : [];
 }
 
-module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete };
+// Listing pages are fetched server-side. Only public http(s) hosts are allowed, and every
+// redirect is checked again so the endpoint cannot be aimed at cloud metadata or a private network.
+function ipv4Blocked(ip) {
+  const p = String(ip).split('.').map(n => Number(n));
+  if (p.length !== 4 || p.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b, c] = p;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+function isBlockedIp(ip) {
+  if (net.isIP(ip) === 4) return ipv4Blocked(ip);
+  if (net.isIP(ip) === 6) {
+    const s = ip.toLowerCase();
+    if (s === '::1' || s === '::') return true;
+    if (s.startsWith('fe8') || s.startsWith('fe9') || s.startsWith('fea') || s.startsWith('feb')) return true;
+    if (s.startsWith('fc') || s.startsWith('fd')) return true;
+    if (s.startsWith('2001:db8')) return true;
+    if (s.startsWith('::ffff:')) {
+      const rest = s.slice('::ffff:'.length);
+      if (net.isIP(rest) === 4) return ipv4Blocked(rest);
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+function blockedHostname(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (h === 'metadata.google.internal' || h === 'metadata') return true;
+  return false;
+}
+async function assertPublicHttpUrl(raw, lookup) {
+  let u;
+  try { u = new URL(raw); } catch (_) { throw Object.assign(new Error('Only a public http or https listings page can be read.'), { status: 400 }); }
+  if (u.username || u.password) throw Object.assign(new Error('That address is not a public listings page.'), { status: 400 });
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw Object.assign(new Error('Only a public http or https listings page can be read.'), { status: 400 });
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (blockedHostname(host)) throw Object.assign(new Error('That address is not a public listings page.'), { status: 400 });
+  if (net.isIP(host)) {
+    if (isBlockedIp(host)) throw Object.assign(new Error('That address is not a public listings page.'), { status: 400 });
+    return u;
+  }
+  let rawAddrs;
+  try { rawAddrs = await lookup(host, { all: true }); }
+  catch (_) { throw Object.assign(new Error('Could not look up that listings page.'), { status: 400 }); }
+  const list = Array.isArray(rawAddrs) ? rawAddrs : [rawAddrs];
+  if (!list.length) throw Object.assign(new Error('Could not look up that listings page.'), { status: 400 });
+  for (const a of list) {
+    const ip = typeof a === 'string' ? a : a && a.address;
+    if (!ip || isBlockedIp(ip)) throw Object.assign(new Error('That address is not a public listings page.'), { status: 400 });
+  }
+  return u;
+}
+const LISTING_PAGE_MAX = 2000000;
+async function fetchPublicPage(raw, deps = {}) {
+  const lookup = deps.lookup || ((host, opts) => dns.promises.lookup(host, Object.assign({ all: true }, opts)));
+  const doFetch = deps.fetchImpl || fetch;
+  let current = raw;
+  for (let hop = 0; hop < 4; hop++) {
+    const u = await assertPublicHttpUrl(current, lookup);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    let r;
+    try {
+      r = await doFetch(u.toString(), {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9' },
+        redirect: 'manual',
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw Object.assign(new Error('That listings page took too long to answer.'), { status: 504 });
+      throw Object.assign(new Error('Could not read that listings page.'), { status: 502 });
+    } finally { clearTimeout(timer); }
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers && typeof r.headers.get === 'function' ? r.headers.get('location') : '';
+      if (!loc) throw Object.assign(new Error('That page redirected without a destination.'), { status: 502 });
+      current = new URL(loc, u).toString();
+      continue;
+    }
+    if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`That site answered ${r.status}. Some listing sites block automated reads — try a different page or source.`), { status: 502 });
+    const lenHdr = r.headers && typeof r.headers.get === 'function' ? r.headers.get('content-length') : '';
+    if (Number(lenHdr) > LISTING_PAGE_MAX) throw Object.assign(new Error('That page is too large to read.'), { status: 400 });
+    const buf = await r.arrayBuffer();
+    if (buf.byteLength > LISTING_PAGE_MAX) throw Object.assign(new Error('That page is too large to read.'), { status: 400 });
+    return { html: new TextDecoder('utf-8').decode(buf), finalUrl: u.toString() };
+  }
+  throw Object.assign(new Error('That page redirected too many times.'), { status: 400 });
+}
+
+module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl };

@@ -86,6 +86,17 @@ create unique index if not exists credit_ledger_ref_unique on credit_ledger (ref
 create unique index if not exists credit_ledger_ref_billing_unique on credit_ledger (ref) where ref ~ '^(cs_|sub:|end:)';
 -- from_purchased: how much of a spend came out of bought credits, so a refund can put it back.
 alter table credit_ledger add column if not exists from_purchased integer not null default 0;
+-- A refund of the same search (or the same lookup) must land once, even if two requests finish together.
+do $$
+begin
+  if not exists (
+    select 1 from credit_ledger a
+    join credit_ledger b on a.user_id = b.user_id and a.ref = b.ref and a.id <> b.id
+    where a.reason like 'refund%' and b.reason like 'refund%'
+  ) then
+    execute 'create unique index if not exists credit_ledger_refund_once on credit_ledger (user_id, ref) where reason like ''refund%''';
+  end if;
+end $$;
 
 -- A nationwide search is a background job: credits are reserved at start and settled when it finishes.
 create table if not exists searches (
@@ -104,6 +115,8 @@ create table if not exists searches (
   created_at timestamptz not null default now()
 );
 create index if not exists searches_user_status_idx on searches (user_id, status);
+-- When a search finishes, one request claims it. updated_at lets a crashed claim be retried.
+alter table searches add column if not exists updated_at timestamptz not null default now();
 
 -- Schema version + small key/value store (budget alerts sent, etc.).
 create table if not exists meta (

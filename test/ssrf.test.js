@@ -1,0 +1,69 @@
+// Listing fetches must not be an open proxy. No database required.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+for (const k of ['SUPABASE_DB_URL', 'POSTGRES_URL', 'DATABASE_URL', 'POSTGRES_URL_NON_POOLING', 'DATABASE_URL_UNPOOLED']) delete process.env[k];
+
+const L = require('../api/_lib');
+const api = require('../api/landscape');
+
+function call(body) {
+  return new Promise(resolve => {
+    const res = {
+      headers: {}, code: 200,
+      setHeader() {},
+      status(c) { this.code = c; return this; },
+      json(j) { resolve({ status: this.code, body: j }); },
+      end() { resolve({ status: this.code, body: null }); },
+    };
+    api({ method: 'POST', headers: { origin: 'https://app.test' }, body }, res);
+  });
+}
+
+const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
+
+test('listing fetch rejects link-local, loopback, and non-http URLs', async () => {
+  for (const url of [
+    'http://169.254.169.254/latest/meta-data/',
+    'http://127.0.0.1/',
+    'http://localhost/admin',
+    'http://10.0.0.5/secret',
+    'http://192.168.1.1/',
+    'http://[::1]/',
+    'file:///etc/passwd',
+  ]) {
+    await assert.rejects(() => L.fetchPublicPage(url, { lookup: publicLookup, fetchImpl: async () => { throw new Error('should not fetch ' + url); } }), /not a public|public http/i);
+  }
+});
+
+test('listing fetch rejects a hostname that resolves to a private address', async () => {
+  let fetched = 0;
+  await assert.rejects(() => L.fetchPublicPage('https://evil.example/listings', {
+    lookup: async () => [{ address: '10.1.2.3', family: 4 }],
+    fetchImpl: async () => { fetched += 1; throw new Error('should not fetch'); },
+  }), /not a public/i);
+  assert.equal(fetched, 0);
+});
+
+test('listing fetch does not follow a redirect onto a private address', async () => {
+  let calls = 0;
+  await assert.rejects(() => L.fetchPublicPage('https://listings.example/page', {
+    lookup: publicLookup,
+    fetchImpl: async () => {
+      calls += 1;
+      return {
+        status: 302,
+        ok: false,
+        headers: { get: k => (String(k).toLowerCase() === 'location' ? 'http://169.254.169.254/latest/' : null) },
+        arrayBuffer: async () => new ArrayBuffer(0),
+      };
+    },
+  }), /not a public/i);
+  assert.equal(calls, 1);
+});
+
+test('the listings action refuses a metadata address instead of fetching it', async () => {
+  const r = await call({ action: 'listings', url: 'http://169.254.169.254/latest/meta-data/' });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /not a public|public http/i);
+});
