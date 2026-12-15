@@ -2,9 +2,10 @@
   "name": "landscape",
   "private": true,
   "version": "1.0.0",
-  "description": "Landscape \u2014 property research for land buyers. Static app + Vercel functions on Postgres (Supabase or Neon).",
+  "description": "Landscape — property research for land buyers. Static app + Vercel functions on Postgres (Supabase or Neon).",
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",
+    "@supabase/server": "^1.10.0",
     "pg": "^8.13.0"
   },
   "scripts": {
