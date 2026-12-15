@@ -14,7 +14,8 @@ test('customer questions go to one support address, and the sending address stay
   assert.match(html, /id="supportMail"/);
   assert.match(html, /id="landSupportMail"/);
   assert.match(html, /body\.landing-on #supportLine\{display:none!important\}/);
-  assert.match(html, /\.liquid-questions a\{color:#fff\}/);
+  assert.match(html, /\.liquid-questions\{[^}]*background:#1E3D2E/);
+  assert.match(html, /\.liquid-questions a\{color:#fff/);
   assert.match(lib, /const SUPPORT_EMAIL = 'rwish@datarevvy.com'/);
   assert.match(lib, /reply_to: supportEmail\(\)/);
   assert.match(lib, /Landscape <onboarding@resend\.dev>/);
