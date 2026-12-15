@@ -25,7 +25,8 @@ test('privacy and terms are public, accurate, and routed without sign-in', () =>
   assert.match(privacy, /Supabase/);
   assert.match(privacy, /Vercel/);
   assert.match(privacy, /profile picture into the Landscape account tables/);
-  assert.match(terms, /href="\/privacy"/);
+  assert.match(terms, /href="\/privacy\.html"/);
+  assert.doesNotMatch(privacy + terms, /href="\/(?:privacy|terms)"(?!\.html)/);
 
   const vercel = JSON.parse(read('vercel.json'));
   const routes = Object.fromEntries(vercel.rewrites.map(r => [r.source, r.destination]));
@@ -41,7 +42,8 @@ test('privacy and terms are public, accurate, and routed without sign-in', () =>
   assert.equal(/^\/(privacy|terms)(\.html)?\/?$/.test('/index.html'), false);
 
   const index = read('index.html');
-  assert.match(index, /href="\/privacy"/);
-  assert.match(index, /href="\/terms"/);
+  assert.match(index, /href="\/privacy\.html"/);
+  assert.match(index, /href="\/terms\.html"/);
+  assert.doesNotMatch(index, /href="\/privacy"(?!\.html)|href="\/terms"(?!\.html)/);
   assert.match(index, /class="site-foot"/);
 });
