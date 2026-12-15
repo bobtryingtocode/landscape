@@ -55,6 +55,13 @@ test('land without a total, and a zero price, are not reported as a sale', () =>
   assert.doesNotMatch(text, /deed: \$0/);
 });
 
+test('cash-on-cash names a missing loan payment', () => {
+  const ret = finance.dealReturns({ rentAnnual: 20000, vacancyPercent: 10, operatingExpenses: 0, price: 240000, cashInvested: 60000 });
+  const text = exp.text({ address: 'Lot', assessed_total: 1 }, { count: 0 }, ret);
+  assert.match(text, /Cash-on-cash: a yearly loan payment was not entered/);
+  assert.doesNotMatch(text, /not available from these amounts/);
+});
+
 test('the native bundle copies the export script', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'mobile', 'scripts', 'sync-www.mjs'), 'utf8');
   assert.match(src, /export-screen\.js/);

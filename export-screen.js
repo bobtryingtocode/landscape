@@ -47,7 +47,8 @@
       if (r.coc) out.push('Cash-on-cash: ' + r.coc.percent + '%.');
       else if (r.cashIn == null) out.push('Cash-on-cash: the cash you put in was not entered.');
       else if (r.cashIn <= 0) out.push('Cash-on-cash: the cash you put in is not above zero, so there is no cash-on-cash return.');
-      else if (r.yearlyLoan != null && r.yearlyLoan < 0) out.push('Cash-on-cash: the yearly loan payment cannot be negative.');
+      else if (r.yearlyLoan == null) out.push('Cash-on-cash: a yearly loan payment was not entered.');
+      else if (r.yearlyLoan < 0) out.push('Cash-on-cash: the yearly loan payment cannot be negative.');
       else out.push('Cash-on-cash: not available from these amounts.');
       if (r.coverage) out.push('Debt coverage: ' + r.coverage.ratio + '.');
       else if (r.yearlyLoan == null) out.push('Debt coverage: a yearly loan payment was not entered.');
