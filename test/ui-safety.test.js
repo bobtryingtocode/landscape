@@ -42,5 +42,5 @@ test('a New Hampshire map pull keeps the state on each parcel', () => {
 });
 
 test('the service worker cache name changes when the app shell changes', () => {
-  assert.match(sw, /landscape-v2/);
+  assert.match(sw, /landscape-v3/);
 });

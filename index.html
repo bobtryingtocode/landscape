@@ -14,6 +14,7 @@
 <meta name="description" content="Research land and homes on and off the market, rate every deal, score how likely an owner is to sell, and build creative offers.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap" rel="stylesheet">
+<script src="auth-oauth.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js" integrity="sha384-z2hqtpr/vSDZ8zSjLOiNgnR/mpU799AD93s6rvkNJLI6Hl0YlKXEhDtREzNT749S" crossorigin="anonymous" defer></script>
 <style>
 /* Palette + Liquid Glass tokens (pine/ochre, Fraunces/Figtree) */
@@ -126,7 +127,7 @@ label{display:block;font-size:.88rem;font-weight:500;color:var(--muted);margin-b
 .dial .center .num{font-size:4.2rem;line-height:1}
 /* Liquid landing (full-bleed first viewport) */
 body.landing-on{background:#1E3D2E;background-image:none}
-body.landing-on .top,body.landing-on .mnav,body.landing-on .wrap>section:not(#v-home){display:none!important}
+body.landing-on .top,body.landing-on .mnav,body.landing-on .site-foot,body.landing-on .wrap>section:not(#v-home){display:none!important}
 body.landing-on .wrap{max-width:none;padding:0;margin:0}
 #v-home.liquid.on{position:relative;min-height:100svh;overflow:hidden;display:grid;place-items:center;padding:calc(1.2rem + env(safe-area-inset-top)) 1.2rem calc(1.6rem + env(safe-area-inset-bottom))}
 .liquid-stage{position:absolute;inset:0;background:linear-gradient(155deg,#1E3D2E 0%,#2F5A45 38%,#5F8FA0 72%,#D7E4DC 100%);z-index:0}
@@ -159,6 +160,12 @@ body.landing-on .wrap{max-width:none;padding:0;margin:0}
 .liquid-auth label{color:rgba(245,248,245,.78)}
 .liquid-auth input{background:rgba(255,255,255,.9);border-color:transparent}
 .liquid-auth .hint{color:rgba(245,248,245,.72);margin:.55rem 0 0}
+.liquid-auth .legal-links{margin:.65rem 0 0;color:rgba(245,248,245,.78)}
+.liquid-auth .legal-links a{color:#fff;text-decoration:underline;text-underline-offset:.15em}
+.site-foot{margin-top:2rem;padding:1rem 0 0;border-top:1px solid rgba(22,33,28,.1);display:flex;flex-wrap:wrap;gap:.4rem 1rem;font-size:.86rem}
+.site-foot a{color:var(--muted);text-decoration:none}
+.site-foot a:hover{color:var(--pine);text-decoration:underline}
+.legal-links a{font-weight:600}
 .liquid-auth .muted{color:rgba(245,248,245,.7)}
 @keyframes liquidDrift{0%{transform:translate3d(0,0,0) scale(1);border-radius:42% 58% 55% 45%/48% 42% 58% 52%}50%{transform:translate3d(4%,3%,0) scale(1.06);border-radius:58% 42% 48% 52%/45% 55% 45% 55%}100%{transform:translate3d(-2%,5%,0) scale(1.02);border-radius:48% 52% 42% 58%/52% 48% 58% 42%}}
 @keyframes liquidPulse{0%,100%{transform:scale(1);opacity:.4}50%{transform:scale(1.12);opacity:.65}}
@@ -266,6 +273,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
    <div class="row"><div class="field" style="display:flex;align-items:flex-end"><button class="btn glass" id="landSend" type="button" style="width:100%">Email me a sign-in code</button></div></div>
    <div id="landOtp" style="display:none"><div class="row"><div class="field"><label for="land-code">Code from the email</label><input id="land-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn primary" id="landVerify" type="button" style="width:100%">Sign in</button></div></div></div>
    <p class="small hint" id="landHint">Sign in to buy a one-time search or pick an edition. New Hampshire search, scoring, offers and letters are free.</p>
+   <p class="small legal-links">By continuing you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.</p>
   </div>
   <div class="land-pricing" id="landPricing" style="display:none">
    <h2>Pricing</h2>
@@ -387,7 +395,8 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
      <div class="oauth-row" id="acctOauth" style="display:flex;flex-direction:column;gap:.45rem;margin-bottom:.7rem"></div>
      <div class="row"><div class="field"><label>Email</label><input id="acct-email" type="email" autocomplete="email" placeholder="you@example.com"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn" id="acctSend" style="width:100%">Email me a sign-in code</button></div></div>
      <div id="otpBox" style="display:none"><div class="row"><div class="field"><label>Code from the email</label><input id="acct-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits"></div><div class="field" style="display:flex;align-items:flex-end"><button class="btn" id="acctVerify" style="width:100%">Sign in</button></div></div></div>
-     <p class="small muted" id="acctHint">No password. Use a sign-in button above if one is shown, or email yourself a 6-digit code (it works for 10 minutes).</p></div>
+     <p class="small muted" id="acctHint">No password. Use a sign-in button above if one is shown, or email yourself a 6-digit code (it works for 10 minutes).</p>
+     <p class="small legal-links"><a href="/privacy">Privacy policy</a> · <a href="/terms">Terms of service</a></p></div>
     <div id="acctIn" style="display:none">
      <p class="small" style="margin-bottom:.3rem">Signed in as <b id="acct-who"></b> · <span id="acct-plan"></span> · <b id="acct-credits"></b> credits <button class="btn ghost sm" id="acctOutBtn" type="button">Sign out</button> <button class="btn ghost sm" id="acctPortal" type="button" style="display:none">Manage billing</button></p>
      <p class="small muted" id="acct-note" style="margin-bottom:.3rem"></p>
@@ -432,6 +441,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:left;
  </div>
 </section>
 
+<footer class="site-foot"><a href="/privacy">Privacy policy</a><a href="/terms">Terms of service</a></footer>
 </main>
 
 <nav class="mnav glass" aria-label="Sections">
@@ -829,7 +839,7 @@ function authErrorMessage(err,kind){
   if(/no email|email we can use|not verified|email_not_confirmed|confirmed_at/.test(low))
     return 'That account has no verified email we can use. Allow email access for the provider, or sign in with an email code instead.';
   if(/supabase auth is not configured|anon_key|supabase_url/.test(low))
-    return 'OAuth is not configured on the server yet. Add SUPABASE_URL and SUPABASE_ANON_KEY in Vercel, enable providers in Supabase Auth, and redeploy.';
+    return 'OAuth is not configured on the server yet. Add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY (or SUPABASE_ANON_KEY) in Vercel, enable providers in Supabase Auth, and redeploy.';
   if(/resend|sign-in emails are not/.test(low))
     return 'Email codes are off until RESEND_API_KEY is set in Vercel (and a verified MAIL_FROM domain for real customers).';
   if(/network|failed to fetch|load failed|offline/.test(low))
@@ -842,7 +852,7 @@ function oauthButtonHtml(provider,extraClass){const label=OAUTH_LABEL[provider]|
 function paintOauthButtons(){
   const providers=(AUTH_CFG&&AUTH_CFG.enabled&&AUTH_CFG.providers)||[];
   const land=$('#oauthButtons'),acct=$('#acctOauth');
-  const why=(AUTH_CFG&&AUTH_CFG.why)||'OAuth is off until providers are enabled in Supabase Auth (Authentication → Providers) and SUPABASE_URL + SUPABASE_ANON_KEY are set in Vercel.';
+  const why=(AUTH_CFG&&AUTH_CFG.why)||'OAuth is off until providers are enabled in Supabase Auth (Authentication → Providers) and SUPABASE_URL plus a publishable or anon key are set in Vercel.';
   const empty='<p class="small muted">'+esc(why)+(NATIVE?' Email codes still work in the iPhone app.':'')+'</p>';
   const html=providers.length?providers.map(p=>oauthButtonHtml(p)).join(''):empty;
   if(land)land.innerHTML=html;
@@ -859,22 +869,12 @@ function getSupabase(){
   SB=lib.createClient(AUTH_CFG.url,AUTH_CFG.anonKey,{auth:{detectSessionInUrl:false,persistSession:true,flowType:'pkce',storage:window.localStorage}});
   return SB;
 }
+function oauthLib(){if(window.LandscapeOAuth)return window.LandscapeOAuth;throw new Error('Sign-in script failed to load. Refresh and try again.')}
 function oauthRedirectTo(){
-  if(NATIVE){
-    const o=hostedOrigin();
-    if(!o)throw new Error('Rebuild the iPhone app with LANDSCAPE_API set to your hosted site so OAuth can return to Landscape.');
-    return o+'/api/auth-native-callback';
-  }
-  return location.origin+location.pathname.replace(/\/?$/,'/')+'?auth=callback';
+  return oauthLib().callbackUrl({native:!!NATIVE,origin:location.origin,hostedOrigin:hostedOrigin()});
 }
 function parseAuthCallback(url){
-  let u;try{u=new URL(url,location.href)}catch(_){return {error:'Invalid sign-in return link'}}
-  const q=u.searchParams;
-  const hash=u.hash?new URLSearchParams(u.hash.replace(/^#/,'')):new URLSearchParams();
-  const err=q.get('error')||hash.get('error');
-  const desc=q.get('error_description')||hash.get('error_description')||q.get('error_code')||hash.get('error_code');
-  if(err)return {error:desc||err,error_code:err};
-  return {code:q.get('code')||hash.get('code'),access_token:hash.get('access_token')||q.get('access_token'),refresh_token:hash.get('refresh_token')||q.get('refresh_token')};
+  return oauthLib().parseAuthReturn(url,location.href);
 }
 async function finishOauthSession(accessToken){
   const j=await api({action:'login_oauth',access_token:accessToken});
