@@ -2,6 +2,10 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Deal maths — 15 December 2026
+
+The purchase maths now lives in one file, `finance.js`, with tests. Nothing on the screen changed. A payment, a cap rate, a flip, and a comp adjustment are calculated only from the numbers you pass in. There is no built-in mortgage rate and no built-in construction price. If there are no comps, the value is blank and the note says source unavailable. Draft sentences for value, costs, returns, and payment are in that file for a later screen. They are not approved legal text, and they are not shown yet.
+
 ## Public map layers — 15 December 2026
 
 A parcel page can check three free public sources for any US place: the FEMA flood zone, the USGS elevation, and an open county parcel service when that county publishes one. Each line names the source and the day it was read. If a source does not answer, the line says source unavailable. Nothing is filled in by guesswork. Flood and elevation are facts on the card. They do not change the score. Set `GIS_LAYERS=false` to turn these lookups off.
