@@ -267,8 +267,10 @@ async function dropPlaceholderUsage(usageId) {
   await L.q`delete from usage_events where id = ${usageId} and records = 0 and cost_usd = 0 and kind in ('search', 'lookup')`;
 }
 async function releaseStuckSearches(user) {
+  // A search with no county-roll run is the synchronous request. api/*.js may run
+  // for 60 seconds (vercel.json), so it is not dead until 90 seconds have passed.
   const rows = await L.q`select * from searches where user_id = ${user.id} and (
-    (status = 'running' and run_id is null and created_at < now() - interval '45 seconds')
+    (status = 'running' and run_id is null and created_at < now() - interval '90 seconds')
     or (status = 'running' and created_at < now() - interval '15 minutes')
     or (status = 'settling' and coalesce(updated_at, created_at) < now() - interval '15 minutes')
   )`;
