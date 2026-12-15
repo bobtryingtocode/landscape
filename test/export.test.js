@@ -1,0 +1,37 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const finance = require('../finance');
+const exp = require('../export-screen');
+
+test('an export leaves out numbers that were not entered', () => {
+  const parcel = { address: 'Sample home, Hovey Rd', town: 'Sample town', demo: true, assessed_total: 590000, price_paid: 310000, year_acquired: 2001 };
+  const text = exp.text(parcel, { count: 0 }, null);
+  assert.match(text, /Assessed total: \$590,000\.00/);
+  assert.match(text, /Not a sale/);
+  assert.match(text, /own deed: \$310,000\.00 \(2001\)/);
+  assert.match(text, /Not a comp/);
+  assert.match(text, /Value: No comps\. Source unavailable/);
+  assert.match(text, /were not entered/);
+  assert.match(text, /did not invent it/);
+  assert.doesNotMatch(text, /not an appraisal/);
+  assert.doesNotMatch(text, /not tax, legal/);
+});
+
+test('an export includes a value and a return the user already typed', () => {
+  const range = finance.valueFromComps([360000]);
+  const ret = finance.dealReturns({ rentAnnual: 20000, vacancyPercent: 10, operatingExpenses: 0, price: 240000 });
+  const text = exp.text({ address: 'Lot', assessed_total: 1, price_paid: null }, range, ret);
+  assert.match(text, /likely \$360,000\.00/);
+  assert.match(text, /Net operating income: \$18,000\.00/);
+  assert.match(text, /Cap rate: 7\.5%/);
+  const html = exp.page({ address: 'Lot' }, range, ret);
+  assert.match(html, /id="exportDownload"/);
+  assert.doesNotMatch(html, /DRAFT_DISCLAIMERS/);
+});
+
+test('the native bundle copies the export script', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'mobile', 'scripts', 'sync-www.mjs'), 'utf8');
+  assert.match(src, /export-screen\.js/);
+});
