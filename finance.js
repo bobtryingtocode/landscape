@@ -138,7 +138,23 @@
   function entered(v) {
     if (v == null || v === '') return null;
     if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-    const s = String(v).trim().replace(/[$,%\s]/g, '');
+    let s = String(v).trim().replace(/[$%\s]/g, '');
+    if (s === '' || s === '-' || s === '.' || s === '-.' || s === ',' || s === '-,') return null;
+    const neg = s.startsWith('-');
+    if (neg) s = s.slice(1);
+    const lastComma = s.lastIndexOf(',');
+    const lastDot = s.lastIndexOf('.');
+    if (lastComma >= 0 && lastDot >= 0) {
+      if (lastComma > lastDot) s = s.replace(/\./g, '').replace(',', '.');
+      else s = s.replace(/,/g, '');
+    } else if (lastComma >= 0) {
+      const parts = s.split(',');
+      const grouped = parts.length > 1 && parts[0].length > 0 && parts.slice(1).every(part => /^\d{3}$/.test(part));
+      if (grouped) s = parts.join('');
+      else if (parts.length === 2 && /^\d{1,2}$/.test(parts[1])) s = parts[0] + '.' + parts[1];
+      else s = s.replace(/,/g, '');
+    }
+    if (neg) s = '-' + s;
     if (s === '' || s === '-' || s === '.' || s === '-.') return null;
     const n = Number(s);
     return Number.isFinite(n) ? n : null;
