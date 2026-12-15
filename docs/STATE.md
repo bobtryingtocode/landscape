@@ -61,7 +61,7 @@ The browser keeps the working set of parcels on the device. The server does not 
 
 Phone layout: tab bar with Start, Search, Parcels, Compare, Data. Desktop: the same sections in the top bar. Light theme only. Installable: web manifest and a service worker cache the shell. No install prompt, no dark theme.
 
-The sample set is labeled Demo on each card. It is made-up and currently uses invented owner names and one note ("Empty nesters per neighbor") that is not a public-record fact. See backlog.
+The sample set is labeled Demo on each card and the toast says the parcels, owners, and comps are made up. It is there so someone can see scoring without a live feed. It is not a source of market facts.
 
 ## Integrations
 
@@ -92,14 +92,20 @@ The sample set is labeled Demo on each card. It is made-up and currently uses in
 - Owner usage panel: month spend, per-user estimates, plan limits. Cost is an estimate (`$0.02` export row, `$0.05` lookup, `$0.015` Claude), not an invoice from the vendor.
 - CSV import and export. PWA shell. Billing tests cover the paid path when `TEST_DATABASE_URL` points at Postgres.
 
-## What is broken or unsafe
+## Fixed in cycle 1
 
-1. **Listing fetch is an open proxy.** `listings` will request any http(s) URL the caller sends, with no sign-in. That includes cloud metadata and private network addresses. A redirect is followed automatically.
-2. **A finished nationwide search can refund twice.** Two overlapping `search_poll` calls can both see the job as still running and both return the unused credits. The ledger does not treat that refund as unique.
-3. **The owner connections panel does not show.** `id="connOut"` is used twice. The usage card stays on "Checking connections…" because the report is written into the hidden pull-records box.
-4. **A parcel field can inject HTML.** The list prints `land_use` without escaping. Assessor or import text is not trusted. Links use the raw `source_url`, so a `javascript:` link would run.
-5. **Sell-likelihood copy infers a life stage** from a long hold ("often life-stage sellers"). The sample set includes "Young Family Trust" and a note "Empty nesters per neighbor". The brief forbids age, family status, and proxies. Long ownership and a trust deed can still be scored. The reason text and the sample must not invent who the person is.
-6. **Blank state is treated as New Hampshire** in the live-pull helper (`|| 'NH'`). A town in another state can be sent to the New Hampshire map and assessor.
+1. **Listing fetch is no longer an open proxy.** A listings URL must be public http or https. Loopback, link-local, and private addresses are refused, including when a public name resolves to one, and each redirect is checked again. Pages over 2 MB are refused.
+2. **A finished search refunds once.** One poll claims the job. A second poll waits or reads the finished result. A second refund row for the same ref cannot be inserted.
+3. **The owner connections panel has its own element** (`usageConn`), so `/api/health` shows on the usage card.
+4. **Parcel text is escaped** in the list, coverage names are escaped, and assessor or listing links render only for http(s) URLs.
+5. **Sell-likelihood copy no longer says "life-stage."** A long hold is described as a long hold on the record. The sample set is labeled as made-up and does not use family-status notes or invented personal names. The letter template was not rewritten (see decisions).
+6. **A blank state is no longer treated as New Hampshire.** The live parcel map still only runs for NH, and it says so.
+
+## What is still broken or unsafe
+
+1. **No rate limit on public assessor and listing actions.** Login codes are limited. `street`, `parcel`, `lookup`, and `listings` are not, beyond the private-address block on listings.
+2. **Database TLS is not verified for non-Neon hosts unless `DB_SSL_CA` is set.** Neon production verifies the certificate. A Supabase URL without `DB_SSL_CA` connects with `rejectUnauthorized: false`. Not urgent while production stays on Neon.
+3. **There is no eslint config.** `npm run check` syntax-checks the API with `node --check`. The agent packages typecheck with `tsc`. Scoring math is still inside the page, so it is not unit-tested directly. Billing, the listing guard, and the safety strings are tested.
 
 ## What is missing against the brief
 

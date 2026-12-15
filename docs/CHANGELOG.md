@@ -4,14 +4,16 @@ Plain-language notes for the owner. Newest cycle at the top.
 
 ## Cycle 1 — 15 December 2026
 
-**What was reviewed.** The whole repository: the single-page app, the API, billing, the database schema, the iPhone shell, and the two internal agent projects. Production `/api/health` was read once. It is not green.
+**What exists.** A research app for parcels you add yourself or pull in New Hampshire, with deal and sell-likelihood scores, offer ideas, and a letter draft. Sign-in, credits, and Stripe are built. Nationwide records, sign-in email, and Claude are off in production until you set the keys. Stripe is in test mode, not live. The full map of screens and gaps is in `docs/STATE.md`.
 
-**What exists.** A working research app for parcels you add yourself or pull in New Hampshire, with deal and sell-likelihood scores, offer ideas, and a letter draft. Sign-in, credits, and Stripe are built and covered by tests. Nationwide records, sign-in email, and Claude are switched off in production until keys are set. Stripe is in test mode.
+**What shipped.** Three safety fixes, no price changes and no new data source.
 
-**What shipped in this cycle.** Not yet. The audit is in `docs/STATE.md`. The ranked list is in `docs/BACKLOG.md`. Decisions waiting on you are in `docs/DECISIONS.md`. The first code changes will be the open-proxy listing fetch, the double credit refund, and the client safety bugs (connections panel, unsafe parcel text, and scoring copy that infers a life stage).
+- Pasting a listings link can no longer be aimed at a private or cloud-internal address. Redirects are checked too.
+- If two browsers finish the same nationwide search at once, unused credits come back once, not twice.
+- The owner connections panel shows up in the right place. Parcel text cannot inject HTML. The sample set is clearly made up and no longer hints at family status or "life stage." Leaving the state blank no longer silently means New Hampshire.
 
-**What was tested.** Not yet this cycle. Existing billing tests need a Postgres URL and were not re-run for the audit.
+**What was tested.** All 35 automated tests passed, including the billing suite against Postgres. `npm run check` syntax-checked the API. The two internal agent projects typechecked. The app was opened in a browser at desktop and phone widths. There is no separate eslint config in this repo.
 
-**What is next.** Fix those three broken or insecure items, with tests, then re-check the app at desktop and phone widths.
+**What is next.** The highest open item is a rate limit on the public assessor and listings actions. After that, show the credit cost before a nationwide search runs. Neither is possible for a paying customer until the production keys in decision D1 are set.
 
-**Decisions needed.** See `docs/DECISIONS.md`: live keys and budgets, which price table is official, whether to stay on the current records source, and approval of any legal text.
+**Decisions needed.** `docs/DECISIONS.md`: turn on live keys and an Apify budget or stay dark; which price table is official; stay on the current records source or move to Regrid; approve legal pages and the letter. None of those were changed.
