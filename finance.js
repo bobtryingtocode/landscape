@@ -93,6 +93,25 @@
     ],
   };
 
+  function carryParcelStore(store, oldParcels, newParcels) {
+    const next = {};
+    const savedDemo = {};
+    const oldById = {};
+    for (const p of oldParcels || []) oldById[p.id] = p;
+    for (const id of Object.keys(store || {})) {
+      const p = oldById[id];
+      if (!p) continue;
+      if (p.demo) savedDemo[(p.address || '') + '|' + (p.town || '')] = store[id];
+      else next[id] = store[id];
+    }
+    for (const p of newParcels || []) {
+      if (!p.demo) continue;
+      const hit = savedDemo[(p.address || '') + '|' + (p.town || '')];
+      if (hit) next[p.id] = hit;
+    }
+    return next;
+  }
+
   function buildBudget(input) {
     const d = input || {};
     const budget = entered(d.budget);
@@ -294,6 +313,6 @@
     DRAFT_DISCLAIMERS, roundMoney, entered, adjustComp, valueFromComps, valueSheet,
     monthlyPrincipalAndInterest, netOperatingIncome, capRate, cashOnCash, debtCoverageRatio,
     yearlyFromPaymentDeal, savedRepairTotal, returnContext, dealReturns,
-    NEW_HOME_BUILD, buildBudget,
+    NEW_HOME_BUILD, buildBudget, carryParcelStore,
   };
 });

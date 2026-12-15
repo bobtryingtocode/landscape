@@ -53,6 +53,16 @@ test('the build scripts do not mention a protected characteristic', () => {
   assert.doesNotMatch(src, /race|ethnicity|religion|disability|family status|empty nester/i);
 });
 
+test('reloading the sample set keeps a typed budget on the same sample address', () => {
+  const oldParcels = [{ id: 'old', demo: true, address: 'Sample home, Hovey Rd', town: 'Sample town' }, { id: 'real', demo: false, address: '1 Main', town: 'Town' }];
+  const newParcels = [{ id: 'real', demo: false, address: '1 Main', town: 'Town' }, { id: 'new', demo: true, address: 'Sample home, Hovey Rd', town: 'Sample town' }];
+  const next = finance.carryParcelStore({ old: { budget: 428215 }, real: { budget: 10 }, gone: { budget: 1 } }, oldParcels, newParcels);
+  assert.equal(next.new.budget, 428215);
+  assert.equal(next.real.budget, 10);
+  assert.equal(next.old, undefined);
+  assert.equal(next.gone, undefined);
+});
+
 test('the native bundle copies the build script', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'mobile', 'scripts', 'sync-www.mjs'), 'utf8');
   assert.match(src, /build-screen\.js/);
