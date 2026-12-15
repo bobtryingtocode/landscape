@@ -2,6 +2,14 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Public map layers — 15 December 2026
+
+A parcel page can check three free public sources for any US place: the FEMA flood zone, the USGS elevation, and an open county parcel service when that county publishes one. Each line names the source and the day it was read. If a source does not answer, the line says source unavailable. Nothing is filled in by guesswork. Flood and elevation are facts on the card. They do not change the score. Set `GIS_LAYERS=false` to turn these lookups off.
+
+Zillow, Realtor.com, Redfin, Trulia, and Homes.com are not read. A licensed listing feed is written up in `docs/DECISIONS.md` for you to approve. Nothing was signed and nothing was charged. What each current source covers is in `docs/DATA_COVERAGE.md`.
+
+**What was tested.** 92 automated tests passed, including billing against Postgres. Syntax check passed. The new layer tests use saved responses and do not call FEMA, USGS, Census, or ArcGIS.
+
 ## Support address — 15 December 2026
 
 Questions in the app, and the reply-to line on sign-in and budget emails, go to rwish@datarevvy.com. The address lives in one place (`SUPPORT_EMAIL`) so it can be changed later. The From line is unchanged, so Resend still sends from its shared test sender until a domain is verified. On the dark start screen the address is light text inside that screen, so it stays readable.
