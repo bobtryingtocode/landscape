@@ -216,6 +216,18 @@ create table if not exists searches (
   created_at timestamptz not null default now()
 );
 create index if not exists searches_user_status_idx on searches (user_id, status);
+-- Regrid rows we have already pulled. A later search of the same parcel or the same filters
+-- reads this instead of calling Regrid again. Geometry is not stored.
+create table if not exists parcel_cache (
+  parcel_id text primary key,
+  address_key text,
+  source text not null,
+  pulled_at date not null,
+  source_as_of date,
+  payload jsonb not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists parcel_cache_address_idx on parcel_cache (address_key);
 -- When a search finishes, one request claims it. updated_at lets a crashed claim be retried.
 alter table searches add column if not exists updated_at timestamptz not null default now();
 

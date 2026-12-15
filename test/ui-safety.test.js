@@ -50,7 +50,8 @@ test('nationwide search shows the cost before it runs and scores come from the s
   assert.match(html, /id="nationCost"/);
   assert.match(html, /id="nationJobs"/);
   assert.match(html, /Find stays off until the balance covers/);
-  assert.match(html, /Estimated records cost is unavailable until the app can reach the server/);
+  assert.match(html, /One credit is one owner record that comes back/);
+  assert.match(html, /Estimated data cost is unavailable until the app can reach the server/);
   assert.match(html, /LandscapeScore\.dealScore/);
   assert.match(html, /LandscapeScore\.sellScore/);
   assert.match(html, /src="scoring\.js"/);

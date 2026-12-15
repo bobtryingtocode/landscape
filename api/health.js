@@ -29,6 +29,11 @@ module.exports = async (req, res) => {
     catch (e) { out.ok = false; out.connections.database = { ok: false, provider: db.provider, why: `${db.provider} via ${db.via}: ${short(e)}` }; }
   }
 
+  // Regrid is reported from configuration only. A live call would spend quota.
+  if (!L.env('REGRID_API_KEY')) out.connections.regrid = { ok: false, why: 'REGRID_API_KEY is not set. Regrid is unavailable. County rolls are the fallback.' };
+  else if (!(L.regridBudget() > 0)) out.connections.regrid = { ok: false, why: 'REGRID_API_KEY is set and REGRID_MONTHLY_BUDGET_USD is not, so live Regrid searches stay off.' };
+  else out.connections.regrid = { ok: true, note: 'Key and monthly cap are set. This check did not call Regrid.' };
+
   // Apify — the records source. A real round-trip, not just "is the variable set".
   const token = L.env('APIFY_TOKEN');
   if (!token) out.connections.apify = { ok: false, why: 'APIFY_TOKEN is not set for this environment (Vercel → Settings → Environment Variables).' };

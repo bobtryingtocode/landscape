@@ -141,17 +141,16 @@ Legal pages: no terms, privacy policy, disclaimer, or data-deletion flow in the 
 
 Ready for market: a new buyer cannot yet search an arbitrary US town unaided, because nationwide records are off and sign-in email is off. An agent cannot add a client or send a tracked letter. Billing code is in place in test mode. This is not a launch checklist pass.
 
-## Pricing as shipped (do not change here)
+## Pricing as shipped
 
-Source: `PLANS` in `api/_lib.js`. One credit is one parcel record with owner data.
+Source: `PLANS` and `BUNDLED_CREDITS` in `api/_lib.js`. One credit is one owner record that comes back. The monthly credit counts are proposed and marked in `docs/DECISIONS.md` D7.
 
 | Offer | Price | Credits |
 |---|---|---|
 | Single search | $5 once | 20 |
 | Double search | $10 once | 40 |
-| Market sweep | $25 once | 100 |
-| Agent edition | $25 / month | 125 |
-| Broker edition | $50 / month | 300 |
-| Investor edition | $75 / month | 500 |
+| Agent edition | $20 / month | 100 |
+| Broker edition | $40 / month | 240 |
+| Investor edition | $60 / month | 400 |
 
-The brief names monthly plans at $20 / $40 / $60 and does not mention the $25 / 100 pack. Those numbers were not changed this cycle. See `docs/DECISIONS.md`.
+Nationwide records try Regrid first when a key and a monthly cap are set, and use county rolls otherwise.

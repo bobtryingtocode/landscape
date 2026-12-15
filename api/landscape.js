@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const L = require('./_lib');
 const rate = require('./rate-limit');
+const parcelsApi = require('./providers/parcels');
 
 const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' };
 const streetCache = new Map();
@@ -565,9 +566,27 @@ module.exports = async (req, res) => {
       case 'search_start': {
         const u = await requireUser(req);
         const count = Math.max(1, Math.min(100, parseInt(b.count) || 20));
+        await releaseStuckSearches(u);
+        const month = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
+        let via = null;
+        if (L.env('REGRID_API_KEY')) {
+          const spent = await L.regridSpend(month);
+          via = await parcelsApi.searchArea(b, count, { token: L.env('REGRID_API_KEY'), cache: parcelsApi.dbCache(L.q), monthSpend: spent.usd });
+        }
+        if (via && via.ok) {
+          await L.guard(u, 'search', 0);
+          const ref = `job/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+          await spend(u, count, ref);
+          const charged = Math.min(count, via.parcels.length);
+          if (charged < count && !L.isOwner(u.email)) await refund(u, count - charged, ref);
+          const usageId = await L.recordUsage(u, 'regrid', via.cost || 0, via.fetched || 0).catch(() => null);
+          const notice = via.notice || (via.parcels.length ? null : 'No parcels matched those filters.');
+          const job = await L.q`insert into searches (user_id, kind, status, reserved, records, ref, result, notice) values (${u.id}, 'regrid', 'done', ${count}, ${charged}, ${ref}, ${JSON.stringify(via.parcels)}::jsonb, ${notice}) returning id`;
+          if (usageId) await L.q`update usage_events set job_id = ${job[0].id} where id = ${usageId}`.catch(() => {});
+          return res.json({ job: job[0].id, status: 'done', source: 'regrid' });
+        }
         const input = exportInput(b, count, false);
         const worst = count * L.COST.export_row + L.COST.run_overhead;
-        await releaseStuckSearches(u);
         await L.guard(u, 'search', worst);
         const ref = `job/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         await spend(u, count, ref);
@@ -575,10 +594,11 @@ module.exports = async (req, res) => {
         try { run = await L.apifyStart(EXPORT_ACTOR, input, { timeout: 600, maxTotalChargeUsd: Math.round((count * EXPORT_COST + 0.1) * 100) / 100 }); }
         catch (e) { await refund(u, count, ref).catch(() => {}); throw e; }
         const usageId = await L.recordUsage(u, 'search', worst, count).catch(() => null);
-        const params = JSON.stringify({ state: b.state, county: b.county, city: b.city, zip: b.zip, land_use: b.land_use, absentee_only: !!b.absentee_only, owner_type: b.owner_type, min_value: b.min_value, max_value: b.max_value });
+        const params = JSON.stringify({ state: b.state, county: b.county, city: b.city, zip: b.zip, land_use: b.land_use, absentee_only: !!b.absentee_only, owner_type: b.owner_type, min_value: b.min_value, max_value: b.max_value, fallback: via && via.reason || null });
         const job = await L.q`insert into searches (user_id, kind, run_id, dataset_id, status, reserved, ref, params) values (${u.id}, 'export', ${run.id}, ${run.defaultDatasetId}, 'running', ${count}, ${ref}, ${JSON.stringify({ ...JSON.parse(params), usage_id: usageId })}::jsonb) returning id`;
         if (usageId) await L.q`update usage_events set job_id = ${job[0].id} where id = ${usageId}`.catch(() => {});
-        return res.json({ job: job[0].id, status: 'running' });
+        const fallback = via && via.reason && via.reason !== 'unset' ? 'Regrid did not return this area, so county rolls are being read instead.' : null;
+        return res.json({ job: job[0].id, status: 'running', notice: fallback });
       }
       case 'search_poll': {
         const u = await requireUser(req);
@@ -649,6 +669,18 @@ module.exports = async (req, res) => {
       case 'lookup_us': {
         const u = await requireUser(req);
         const addr = String(b.address || '').trim(); if (!addr) return res.status(400).json({ error: 'address is required' });
+        if (L.env('REGRID_API_KEY')) {
+          const month = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
+          const spent = await L.regridSpend(month);
+          const hit = await parcelsApi.lookupAddress(addr, { token: L.env('REGRID_API_KEY'), cache: parcelsApi.dbCache(L.q), monthSpend: spent.usd });
+          if (hit.ok && hit.parcel) {
+            await L.guard(u, 'lookup', 0);
+            const ref = `lookup/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+            await spend(u, 1, ref);
+            await L.recordUsage(u, 'regrid', hit.cost || 0, hit.fetched || 0).catch(() => {});
+            return res.json(hit.parcel);
+          }
+        }
         await L.guard(u, 'lookup', L.COST.lookup_row + L.COST.run_overhead);
         const ref = `lookup/${u.id}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         await spend(u, 1, ref);
@@ -658,6 +690,8 @@ module.exports = async (req, res) => {
         catch (e) { await refund(u, 1, ref).catch(() => {}); if (usageId) await L.settleUsage(usageId, L.COST.run_overhead, 0).catch(() => {}); throw e; }
         const rec = items.map(mapLookupRow).filter(Boolean)[0];
         if (!rec) { if (usageId) await L.settleUsage(usageId, L.COST.run_overhead, 0).catch(() => {}); await refund(u, 1, ref).catch(() => {}); const miss = items[0] || {}; return res.status(404).json({ error: miss.error || (miss.status === 'not_covered' ? 'That county is not covered yet. Your credit was returned.' : 'No record found for that address. Your credit was returned.') }); }
+        rec.source_name = rec.source_name || 'County roll';
+        rec.pulled_at = rec.pulled_at || new Date().toISOString().slice(0, 10);
         return res.json(rec);
       }
       // ---- Claude assist (Anthropic): deal brief + letter polish; sign-in + daily AI cap ----

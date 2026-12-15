@@ -9,15 +9,24 @@ const path = require('path');
 const { neon } = require('@neondatabase/serverless');
 
 // ---------- Pricing: one table drives checkout, the pricing screen, limits and feature gates ----------
-// One-time searches are credit packs (1 credit = 1 parcel record) that never expire.
+// One-time searches are credit packs (1 credit = 1 owner record returned) that never expire.
 // Editions are monthly subscriptions: the credits refill on each renewal and do not roll over.
+// Bundled credits are a proposal the owner still needs to confirm. Change only this line.
+const BUNDLED_CREDITS = { agent: 100, broker: 240, investor: 400 };
 const PLANS = {
   search20:  { kind: 'pack', name: 'Landscape — one-time search, 20 parcels',  label: 'Single search',  amount: 500,  credits: 20 },
   search40:  { kind: 'pack', name: 'Landscape — one-time search, 40 parcels',  label: 'Double search',  amount: 1000, credits: 40 },
-  search100: { kind: 'pack', name: 'Landscape — one-time search, 100 parcels', label: 'Market sweep',   amount: 2500, credits: 100 },
-  agent:     { kind: 'plan', name: 'Landscape Agent Edition',    label: 'Agent Edition',    amount: 2500, credits: 125, rank: 1 },
-  broker:    { kind: 'plan', name: 'Landscape Broker Edition',   label: 'Broker Edition',   amount: 5000, credits: 300, rank: 2 },
-  investor:  { kind: 'plan', name: 'Landscape Investor Edition', label: 'Investor Edition', amount: 7500, credits: 500, rank: 3 },
+  agent:     { kind: 'plan', name: 'Landscape Agent Edition',    label: 'Agent Edition',    amount: 2000, credits: BUNDLED_CREDITS.agent, rank: 1 },
+  broker:    { kind: 'plan', name: 'Landscape Broker Edition',   label: 'Broker Edition',   amount: 4000, credits: BUNDLED_CREDITS.broker, rank: 2 },
+  investor:  { kind: 'plan', name: 'Landscape Investor Edition', label: 'Investor Edition', amount: 6000, credits: BUNDLED_CREDITS.investor, rank: 3 },
+};
+// Test-mode Stripe Price ids. Live mode never creates or charges a price.
+const PRICE_ENV = {
+  search20: 'STRIPE_PRICE_SEARCH20',
+  search40: 'STRIPE_PRICE_SEARCH40',
+  agent: 'STRIPE_PRICE_AGENT',
+  broker: 'STRIPE_PRICE_BROKER',
+  investor: 'STRIPE_PRICE_INVESTOR',
 };
 // What each account level may do. Daily counts reset at midnight UTC. Credits still cap total volume; these stop bursts
 // and keep the Claude bill bounded (a Claude assist costs roughly $0.015, so the caps below are at most ~$9 / $18 / $27 a month).
@@ -34,12 +43,14 @@ const limitsOf = user => LIMITS[planOf(user)];
 function pricing() {
   const row = ([sku, p]) => ({ sku, kind: p.kind, name: p.name, label: p.label, price: p.amount / 100, credits: p.credits, per_record: Math.round(p.amount / p.credits) / 100, ...(p.kind === 'plan' ? { rank: p.rank, limits: LIMITS[sku] } : {}) });
   const all = Object.entries(PLANS).map(row);
-  return { plans: all, searches: all.filter(p => p.kind === 'pack'), editions: all.filter(p => p.kind === 'plan'), free: { limits: LIMITS.free }, data_cost: { export_row: COST.export_row, run_overhead: COST.run_overhead } };
+  const regridOn = !!(env('REGRID_API_KEY')) && Number(env('REGRID_MONTHLY_BUDGET_USD') || 0) > 0;
+  const regridRow = Number(env('REGRID_USD_PER_RECORD') || 0);
+  return { plans: all, searches: all.filter(p => p.kind === 'pack'), editions: all.filter(p => p.kind === 'plan'), free: { limits: LIMITS.free }, credit_rule: 'One credit is one owner record that comes back. A record that does not come back is not charged.', data_cost: { export_row: COST.export_row, run_overhead: COST.run_overhead, regrid_row: Number.isFinite(regridRow) && regridRow >= 0 ? regridRow : 0, provider: regridOn ? 'regrid' : 'county' }, regrid: { available: regridOn, label: regridOn ? 'Regrid is the records source when it has coverage. County rolls are the fallback.' : (env('REGRID_API_KEY') ? 'Regrid is configured, and no monthly spend cap is set, so a live Regrid search will not run. County rolls are used instead.' : 'Regrid is unavailable until REGRID_API_KEY is set. County rolls are used instead.') } };
 }
 // Estimated cost of each call to the records source, in dollars (what the budget counts).
 // ai_call is a rough Anthropic token estimate for owner usage panels — not an Apify charge.
 const COST = { export_row: 0.02, lookup_row: 0.05, run_overhead: 0.005, ai_call: 0.015 };
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 16;
 
 const env = k => (process.env[k] || '').trim();
 const need = k => { const v = env(k); if (!v) throw new Error(`${k} is not set. Add it in Vercel → Project → Settings → Environment Variables, then redeploy.`); return v; };
@@ -362,10 +373,17 @@ function budgets() {
   const daily = Number(env('APIFY_DAILY_BUDGET_USD') || Math.max(1, monthly / 4));
   return { monthly, daily };
 }
+function regridBudget() {
+  const n = Number(env('REGRID_MONTHLY_BUDGET_USD'));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 function nationwideEnabled() {
-  if (!env('APIFY_TOKEN')) return { ok: false, why: 'APIFY_TOKEN is not set for this environment.' };
-  if (isProd() && env('NATIONWIDE_ENABLED') !== 'true') return { ok: false, why: 'Nationwide search is not switched on in production yet (set NATIONWIDE_ENABLED=true and APIFY_MONTHLY_BUDGET_USD).' };
-  if (isProd() && !(budgets().monthly > 0)) return { ok: false, why: 'Set APIFY_MONTHLY_BUDGET_USD before enabling nationwide search in production.' };
+  const regrid = !!env('REGRID_API_KEY');
+  const apify = !!env('APIFY_TOKEN');
+  if (!regrid && !apify) return { ok: false, why: 'Neither REGRID_API_KEY nor APIFY_TOKEN is set for this environment.' };
+  if (isProd() && env('NATIONWIDE_ENABLED') !== 'true') return { ok: false, why: 'Nationwide search is not switched on in production yet (set NATIONWIDE_ENABLED=true and a monthly budget).' };
+  if (isProd() && !regrid && !(budgets().monthly > 0)) return { ok: false, why: 'Set APIFY_MONTHLY_BUDGET_USD before enabling nationwide search in production.' };
+  if (isProd() && regrid && !(regridBudget() > 0) && !apify) return { ok: false, why: 'Set REGRID_MONTHLY_BUDGET_USD before enabling nationwide search in production.' };
   return { ok: true };
 }
 async function spend(kind, sinceSql) {
@@ -374,7 +392,11 @@ async function spend(kind, sinceSql) {
 }
 // Apify dollar budgets must ignore Claude rows (kind = 'ai') so Anthropic estimates cannot exhaust records caps.
 async function recordsSpend(sinceSql) {
-  const rows = await q`select coalesce(sum(cost_usd), 0)::float as usd, count(*)::int as n from usage_events where created_at >= ${sinceSql}::timestamptz and kind <> 'ai'`;
+  const rows = await q`select coalesce(sum(cost_usd), 0)::float as usd, count(*)::int as n from usage_events where created_at >= ${sinceSql}::timestamptz and kind <> 'ai' and kind <> 'regrid'`;
+  return rows[0];
+}
+async function regridSpend(sinceSql) {
+  const rows = await q`select coalesce(sum(cost_usd), 0)::float as usd, count(*)::int as n from usage_events where created_at >= ${sinceSql}::timestamptz and kind = 'regrid'`;
   return rows[0];
 }
 const startOfMonth = () => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(); };
@@ -490,22 +512,26 @@ async function stripe(p, body, method) {
   return j;
 }
 const stripeMode = () => env('STRIPE_SECRET_KEY').startsWith('sk_live_') ? 'live' : 'test';
-// Each plan is a real Stripe Price, found by a lookup key that includes the amount — so changing a price in PLANS
-// simply makes a new Price the first time someone buys it. Nothing to set up in the Stripe dashboard.
-const lookupKey = sku => `landscape_${sku}_${PLANS[sku].amount}`;
-const skuOfPrice = price => { const k = (price && price.lookup_key) || ''; return Object.keys(PLANS).find(s => lookupKey(s) === k) || (price && price.metadata && PLANS[price.metadata.sku] ? price.metadata.sku : null); };
-const priceCache = new Map();
+// Checkout uses a test-mode Price id from the environment. Nothing here creates a Stripe Price.
+const LEGACY_LOOKUP = {
+  landscape_search20_500: 'search20', landscape_search40_1000: 'search40',
+  landscape_agent_2500: 'agent', landscape_broker_5000: 'broker', landscape_investor_7500: 'investor',
+};
+const skuOfPrice = price => {
+  if (!price) return null;
+  const id = typeof price === 'string' ? price : price.id;
+  const fromEnv = Object.keys(PRICE_ENV).find(s => env(PRICE_ENV[s]) && env(PRICE_ENV[s]) === id);
+  if (fromEnv) return fromEnv;
+  const meta = price.metadata && price.metadata.sku;
+  if (meta && PLANS[meta]) return meta;
+  return LEGACY_LOOKUP[price.lookup_key] || null;
+};
 async function ensurePrice(sku) {
   const plan = PLANS[sku]; if (!plan) throw Object.assign(new Error('Unknown plan.'), { status: 400 });
-  const key = lookupKey(sku), ck = stripeMode() + ':' + key;
-  if (priceCache.has(ck)) return priceCache.get(ck);
-  const found = await stripe('prices', { lookup_keys: { 0: key }, active: 'true', limit: 1 }, 'GET');
-  let id = found.data && found.data[0] && found.data[0].id;
-  if (!id) {
-    const made = await stripe('prices', { currency: 'usd', unit_amount: plan.amount, lookup_key: key, metadata: { sku }, product_data: { name: plan.name, metadata: { sku } }, ...(plan.kind === 'plan' ? { recurring: { interval: 'month' } } : {}) });
-    id = made.id;
-  }
-  priceCache.set(ck, id); return id;
+  if (stripeMode() === 'live') throw Object.assign(new Error('Stripe is in live mode. Landscape will not create or charge a live price.'), { status: 503 });
+  const id = env(PRICE_ENV[sku]);
+  if (!id) throw Object.assign(new Error(`Test price for ${plan.label} is not set (${PRICE_ENV[sku]}). No Stripe price was created.`), { status: 503 });
+  return id;
 }
 // Where a subscription's billing period sits moved between Stripe API versions; read either shape.
 function subPeriod(sub) {
@@ -517,7 +543,7 @@ const iso = secs => secs ? new Date(secs * 1000).toISOString() : null;
 // in-app plan change, and lazily when a renewal date has passed — so the account is right even if a webhook is missed.
 // Safe to run any number of times: the credit refill is keyed to the billing period and happens once per period.
 // Purchases made under the names used before the editions: honour what was actually bought.
-const LEGACY = { starter: ['agent', 100], pro: ['broker', 220], max: ['investor', 360], pack20: ['search20'], pack40: ['search40'], pack100: ['search100'] };
+const LEGACY = { starter: 'agent', pro: 'broker', max: 'investor', pack20: 'search20', pack40: 'search40' };
 // Has the bill for the subscription's current period really been paid? Stripe starts the new period (and keeps the
 // status "active") before it has collected the renewal, so the status alone is not proof of payment.
 async function periodPaid(sub) {
@@ -527,8 +553,8 @@ async function periodPaid(sub) {
 }
 async function syncSubscription(userId, sub) {
   const per = subPeriod(sub);
-  const meta = sub.metadata && sub.metadata.sku, byPrice = skuOfPrice(per.price), old = LEGACY[meta] && LEGACY[meta][1] ? LEGACY[meta] : null;
-  const sku = byPrice || (PLANS[meta] && PLANS[meta].kind === 'plan' ? meta : null) || (old && old[0]);
+  const meta = sub.metadata && sub.metadata.sku, byPrice = skuOfPrice(per.price);
+  const sku = byPrice || (PLANS[meta] && PLANS[meta].kind === 'plan' ? meta : null) || (LEGACY[meta] && PLANS[LEGACY[meta]] ? LEGACY[meta] : null);
   const customer = typeof sub.customer === 'string' ? sub.customer : (sub.customer && sub.customer.id) || null;
   // Every step below can be repeated safely, and the credit change always comes before the account record moves on,
   // so if anything fails half-way the next webhook retry or app open finishes the job.
@@ -542,7 +568,7 @@ async function syncSubscription(userId, sub) {
     return { plan: 'free', status: sub.status };
   }
   if (sub.status === 'incomplete' || !sku) return { plan: null, status: sub.status };
-  const allowance = !byPrice && old && PLANS[meta] === undefined ? old[1] : PLANS[sku].credits;
+  const allowance = PLANS[sku].credits;
   // Refill only for a period that has actually been paid for (a failed renewal leaves the status past_due).
   let status = sub.status;
   if (['active', 'trialing'].includes(sub.status) && per.start) {
@@ -560,7 +586,7 @@ async function syncSubscription(userId, sub) {
 // A finished Checkout: add the credits for a one-time search, or start the edition. Idempotent on the session id.
 async function fulfillSession(session, expectUserId) {
   const userId = (session.metadata && session.metadata.user_id) || session.client_reference_id;
-  const raw = session.metadata && session.metadata.sku, sku = PLANS[raw] ? raw : (LEGACY[raw] && LEGACY[raw][0]); const plan = PLANS[sku];
+  const raw = session.metadata && session.metadata.sku, sku = PLANS[raw] ? raw : (LEGACY[raw] && PLANS[LEGACY[raw]] ? LEGACY[raw] : null); const plan = PLANS[sku];
   if (!userId || !plan) return { ok: false, why: 'not a Landscape checkout' };
   if (expectUserId && userId !== expectUserId) throw Object.assign(new Error('That payment belongs to a different account.'), { status: 403 });
   if (session.status !== 'complete' || !['paid', 'no_payment_required'].includes(session.payment_status)) return { ok: false, why: 'payment not finished yet' };
@@ -872,4 +898,4 @@ async function readListingBody(r, signal) {
   return buf;
 }
 
-module.exports = { PLANS, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };
+module.exports = { PLANS, BUNDLED_CREDITS, PRICE_ENV, LIMITS, pricing, planOf, limitsOf, getSupabaseAuthConfig, stripeMode, ensurePrice, ensureStripeCustomer, subPeriod, syncSubscription, fulfillSession, refreshSubscription, rememberCheckout, claimCheckouts, skuOfPrice, COST, env, need, dbInfo, vercelEnv, isProd, budgets, regridBudget, nationwideEnabled, usageSummary, guard, recordUsage, settleUsage, regridSpend, q, rpc, ensureSchema, resetSchemaForTests, userFromReq, isOwner, getProfile, publicProfile, startLogin, verifyLogin, logout, supabaseAuthConfig, loginWithSupabase, fetchSupabaseUser, linkProfileFromSupabaseUser, stripe, verifyStripeSignature, apifyStart, apifyRun, apifyItems, apifyRunSync, guardAi, claudeComplete, fetchPublicPage, assertPublicHttpUrl, pinnedGet, pinnedLookup, listingConnect };
