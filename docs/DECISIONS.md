@@ -20,25 +20,6 @@ Observed 15 December 2026 from production `/api/health` (commit `3f9b3db`):
 
 **If you do nothing:** the free New Hampshire path, scoring, and sample set keep working. Nobody can pay for a live nationwide search, and a normal customer cannot sign in.
 
-### D2. Which prices are official
-**Status:** open. Code was not changed.
-
-| | In the product today | In the brief |
-|---|---|---|
-| One-time | $5 / 20, $10 / 40, and $25 / 100 | $5 / 20 and $10 / 40 |
-| Monthly | $25, $50, $75 (125, 300, 500 credits) | $20, $40, $60 with bundled credits |
-
-The $5 and $10 packs match. The monthly editions and the $25 pack do not.
-
-**Recommendation:** keep today's prices until you say otherwise, because existing test-mode customers and the billing tests are built on them. If you want the brief's monthly numbers, say so in one reply and name the credit allowance for each plan. A price change creates new Stripe prices; it does not rewrite charges already made.
-
-### D3. Records source
-**Status:** open. Provider was not changed.
-
-Nationwide rows come from Apify actors (`scrapebench/us-county-property-records-export` and `shelvick/county-property-records`). New Hampshire uses the state parcel map and town Vision pages. Regrid is not called.
-
-**Recommendation:** keep Apify and the New Hampshire sources until you have a Regrid contract and written display rules. A switch is a product change, not a drop-in, because field names, cost per record, and what we are allowed to show all change.
-
 ### D4. Legal pages and the letter
 **Status:** open. Nothing legal was published.
 
@@ -50,13 +31,6 @@ The app has no terms of use, privacy policy, or disclaimer. The letter draft is 
 
 **Also needs a decision, not a guess:** whether the product is offered as a tool the user operates (no brokerage) and who the CAN-SPAM sender is. State privacy request handling (access and deletion) is not built. Account rows can be deleted in the database by an operator; there is no self-serve deletion.
 
-### D5. What a credit buys
-**Status:** open. Behavior was not changed.
-
-Today one credit is one parcel record returned with owner fields. A search reserves the count up front and refunds unused credits. The brief says a credit is consumed when a candidate is fully analyzed.
-
-**Recommendation:** keep "one returned record" until you say otherwise. It is what the pricing page already tells people, and it is test-covered. "Fully analyzed" needs a definition (which fields, which sources) or customers will argue about the charge.
-
 ### D6. Fair Housing boundary
 **Status:** decided by the brief. Restated so later cycles do not reopen it.
 
@@ -64,6 +38,58 @@ Score the property and the public record only. Allowed examples already in the p
 
 Not allowed, including in sample data, notes, and model prompts: age, race, ethnicity, religion, family status, disability, health, or a proxy for any of those (life stage, "empty nesters", "young family", neighbor gossip). Cycle 1 will remove the copies that cross this line. It will not add new personal signals.
 
+### D7. Bundled credits on the monthly plans
+**Status:** open. Needs the owner. The dollar prices are already approved (D2).
+
+These allowances are in `BUNDLED_CREDITS` at the top of `api/_lib.js`. One line changes them. They are a proposal, not a second price decision:
+
+| Plan | Price | Proposed credits | Per credit | Why this number |
+|---|---|---|---|---|
+| Agent | $20 | 100 | $0.20 | The old $25 plan included 125. 100 keeps about $0.20 a credit, better than the $0.25 packs. |
+| Broker | $40 | 240 | $0.167 | The old $50 plan included 300. Scaled by 40/50. |
+| Investor | $60 | 400 | $0.15 | The old $75 plan included 500. Scaled by 60/75. |
+
+Packs stay $0.25 a credit, so a monthly plan is the cheaper way to buy the same record. Say if you want different counts. No other code has to change.
+
+### D8. Regrid dollars per record
+**Status:** open. Needs the owner.
+
+`REGRID_USD_PER_RECORD` is what we write on each fetched parcel in `usage_events`. The public docs describe a quota, not one retail price per parcel, so the default is 0 and the monthly cap (`REGRID_MONTHLY_BUDGET_USD`) is what stops a live call. Set both in the environment when you have the contract rate. No Regrid call is made from tests, from health, or when the key or the cap is missing.
+
 ## Closed
 
-None yet.
+### D2. Which prices are official
+**Status:** closed 15 December 2026. The owner approved the brief's table.
+
+| Offer | Price | Credits |
+|---|---|---|
+| Single search | $5 once | 20 |
+| Double search | $10 once | 40 |
+| Agent edition | $20 / month | 100, proposed, see D7 |
+| Broker edition | $40 / month | 240, proposed, see D7 |
+| Investor edition | $60 / month | 400, proposed, see D7 |
+
+The $25 / $50 / $75 editions and the $25 / 100 pack are removed from the product. Checkout uses test-mode Stripe Price ids from `STRIPE_PRICE_SEARCH20`, `STRIPE_PRICE_SEARCH40`, `STRIPE_PRICE_AGENT`, `STRIPE_PRICE_BROKER`, and `STRIPE_PRICE_INVESTOR`. The app does not create a Stripe Price, and a live secret key is refused. An older test subscription still maps to the same edition name and receives the new allowance on the next paid renewal. Stripe keeps billing whatever Price object that subscription already has until you attach the new test Price.
+
+### D3. Records source
+**Status:** closed 15 December 2026. The owner approved Regrid as the primary nationwide source, with the current county rolls as fallback.
+
+Nationwide search asks Regrid when `REGRID_API_KEY` is set and `REGRID_MONTHLY_BUDGET_USD` is above zero. If the key is missing, the cap would be exceeded, or Regrid returns no coverage or an error, the search uses the existing Apify county-roll actors. New Hampshire GRANIT and Vision stay as the free local path.
+
+Each Regrid parcel is stored by parcel id and pull date in `parcel_cache`. The same filter is not sent to Regrid again. Geometry is not requested and not stored. Every mapped field carries source `Regrid` and the pull date. `usage_events` records kind `regrid` with `REGRID_USD_PER_RECORD` times the number of parcels fetched. That unit price is not published as a single retail number in the docs we read; it stays 0 until you set it. See D8.
+
+License notes, from Regrid's API terms and Data EULA as published on 15 December 2026 (`https://regrid.com/terms/api` and `https://regrid.com/terms/data-eula`):
+
+- Integrating parcel data into this app, and looking parcels up by address or area, is a permitted use.
+- Loading records into our database for the product is a permitted use.
+- Bulk resale, a public bulk download, and showing assessment data in a way that lets the public scrape a large extract are not permitted.
+- Parcel polygons may be shown on an interactive map in a way that does not hand customers a substantial copy of the geometries. This cycle does not draw those polygons.
+- The record card says "Parcel data © Regrid".
+
+Uncertain, for you to confirm with Regrid: whether a signed-in user's CSV of their own search (owner, values, no geometry) is inside your contract. The app still has that export. It is not a public page.
+
+### D5. What a credit buys
+**Status:** closed 15 December 2026. The owner confirmed the current rule.
+
+One credit is one owner record that comes back. A search reserves the count first and returns the unused credits. The nationwide form says this before Find can run. "Fully analyzed" is not the rule.
+

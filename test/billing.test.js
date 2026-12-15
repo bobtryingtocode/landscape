@@ -10,10 +10,13 @@ const DB = process.env.TEST_DATABASE_URL;
 if (!DB) { test('billing (skipped: set TEST_DATABASE_URL to run)', { skip: true }, () => {}); return; }
 
 for (const k of ['POSTGRES_URL', 'DATABASE_URL', 'POSTGRES_URL_NON_POOLING', 'DATABASE_URL_UNPOOLED']) delete process.env[k];
-Object.assign(process.env, { SUPABASE_DB_URL: DB, STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', OWNER_EMAILS: 'owner@example.com', APP_URL: 'https://app.test', ANTHROPIC_API_KEY: 'sk-ant-fake', SUPABASE_URL: 'https://auth.test', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', FREE_CREDITS: '', APIFY_TOKEN: 'apify_test' });
+Object.assign(process.env, { SUPABASE_DB_URL: DB, STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', OWNER_EMAILS: 'owner@example.com', APP_URL: 'https://app.test', ANTHROPIC_API_KEY: 'sk-ant-fake', SUPABASE_URL: 'https://auth.test', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', FREE_CREDITS: '', APIFY_TOKEN: 'apify_test', STRIPE_PRICE_SEARCH20: 'price_test_search20', STRIPE_PRICE_SEARCH40: 'price_test_search40', STRIPE_PRICE_AGENT: 'price_test_agent', STRIPE_PRICE_BROKER: 'price_test_broker', STRIPE_PRICE_INVESTOR: 'price_test_investor' });
 
 // ---------- stand-in for Stripe ----------
 const S = { prices: [], sessions: {}, subs: {}, invoices: {}, customers: {}, calls: [], n: 0, failNext: null };
+for (const [sku, id, amount, recurring] of [['search20','price_test_search20',500,null],['search40','price_test_search40',1000,null],['agent','price_test_agent',2000,{interval:'month'}],['broker','price_test_broker',4000,{interval:'month'}],['investor','price_test_investor',6000,{interval:'month'}]]) {
+  S.prices.push({ id, lookup_key: null, unit_amount: amount, recurring, metadata: { sku } });
+}
 const invoice = status => { const i = { id: `in_test_${++S.n}`, status }; S.invoices[i.id] = i; return i.id; };
 const id = p => `${p}_test_${++S.n}`;
 function unform(body) {
@@ -77,6 +80,12 @@ global.fetch = async (url, opts = {}) => {
     return json(204, {});
   }
   if (u.hostname === 'api.anthropic.com') return json(200, { model: 'claude-test', content: [{ type: 'text', text: '## Property\nok' }] });
+  if (u.hostname === 'app.regrid.com') {
+    APIFY.regridCalls = (APIFY.regridCalls || 0) + 1;
+    if (String(url).includes('token=')) APIFY.regridSawToken = true;
+    if (!APIFY.regrid) return json(503, { error: 'no coverage' });
+    return json(200, APIFY.regrid);
+  }
   if (u.hostname === 'api.apify.com') {
     if (APIFY.delayMs) await new Promise(r => setTimeout(r, APIFY.delayMs));
     const run = u.pathname.match(/\/actor-runs\/([^/?]+)/);
@@ -115,14 +124,16 @@ const evt = (type, object) => ({ id: id('evt'), type, data: { object } });
 test('billing', async t => {
   // Start from an empty database, so the test also proves a brand-new one sets itself up.
   const { Pool } = require('pg'); const pool = new Pool({ connectionString: DB });
-  await pool.query('drop table if exists rate_hits, usage_events, searches, credit_ledger, sessions, login_codes, profiles, meta cascade'); await pool.end();
+  await pool.query('drop table if exists parcel_cache, rate_hits, usage_events, searches, credit_ledger, sessions, login_codes, profiles, meta cascade'); await pool.end();
   let alice, bob;
 
   await t.test('a fresh database sets itself up, and the pricing table is what was asked for', async () => {
     const r = await call({ action: 'plans' });
-    assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 25, 125], ['broker', 50, 300], ['investor', 75, 500]]);
-    assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40], ['search100', 25, 100]]);
-    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '15');
+    assert.deepEqual(r.body.editions.map(e => [e.sku, e.price, e.credits]), [['agent', 20, 100], ['broker', 40, 240], ['investor', 60, 400]]);
+    assert.deepEqual(r.body.searches.map(e => [e.sku, e.price, e.credits]), [['search20', 5, 20], ['search40', 10, 40]]);
+    assert.equal(r.body.credit_rule.includes('one owner record'), true);
+    assert.equal(r.body.regrid.available, false);
+    const v = await L.q`select value from meta where key = 'schema_version'`; assert.equal(v[0].value, '16');
     assert.equal(r.body.data_cost.export_row, 0.02);
     assert.equal(r.body.data_cost.run_overhead, 0.005);
   });
@@ -167,17 +178,18 @@ test('billing', async t => {
   });
 
   let sub;
-  await t.test('starting the Agent Edition fills 125 credits on top of bought ones', async () => {
+  await t.test('starting the Agent Edition fills 100 credits on top of bought ones', async () => {
     await call({ action: 'checkout', sku: 'agent' }, alice); const sid = Object.keys(S.sessions).pop(); pay(sid); sub = S.subs[S.sessions[sid].subscription];
     await hook(evt('checkout.session.completed', S.sessions[sid]));
     await call({ action: 'checkout_confirm', session_id: sid }, alice);
-    const a = await me(alice); assert.equal(a.plan, 'agent'); assert.equal(a.plan_label, 'Agent Edition'); assert.equal(a.credits, 145); assert.equal(a.purchased, 20); assert.equal(a.has_subscription, true);
-    assert.equal(S.prices.filter(p => p.lookup_key === 'landscape_agent_2500').length, 1);
+    const a = await me(alice); assert.equal(a.plan, 'agent'); assert.equal(a.plan_label, 'Agent Edition'); assert.equal(a.credits, 120); assert.equal(a.purchased, 20); assert.equal(a.has_subscription, true);
+    assert.equal(S.calls.filter(c => c.path === 'prices' && c.method === 'POST').length, 0);
+    assert.equal(S.sessions[sid]._price, 'price_test_agent');
   });
 
   await t.test('spending uses the monthly allowance first; a refund puts bought credits back', async () => {
     const u = (await L.q`select user_id from profiles where email = 'alice@example.com'`)[0].user_id;
-    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 130, p_reason: 'nationwide_search', p_ref: 'job/x/1' })).ok, true);
+    assert.equal((await L.rpc('spend_credits', { p_user: u, p_amount: 105, p_reason: 'nationwide_search', p_ref: 'job/x/1' })).ok, true);
     let a = await me(alice); assert.equal(a.credits, 15); assert.equal(a.purchased, 15);
     await L.rpc('add_credits', { p_user: u, p_amount: 8, p_reason: 'refund_short_results', p_ref: 'job/x/1' });
     a = await me(alice); assert.equal(a.credits, 23); assert.equal(a.purchased, 20);
@@ -189,7 +201,7 @@ test('billing', async t => {
     const it = sub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400;
     const inv = { id: id('in'), billing_reason: 'subscription_cycle', parent: { subscription_details: { subscription: sub.id } } };
     await hook(evt('invoice.paid', inv)); await hook(evt('invoice.paid', inv)); await hook(evt('customer.subscription.updated', sub));
-    const a = await me(alice); assert.equal(a.credits, 145); assert.equal(a.purchased, 20);
+    const a = await me(alice); assert.equal(a.credits, 120); assert.equal(a.purchased, 20);
   });
 
   await t.test('a missed webhook is caught the next time the customer opens the app', async () => {
@@ -197,18 +209,18 @@ test('billing', async t => {
     await L.rpc('spend_credits', { p_user: u, p_amount: 100, p_reason: 'nationwide_search', p_ref: 'job/x/3' });
     const it = sub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400;
     await L.q`update profiles set renews_at = now() - interval '1 day' where user_id = ${u}`;
-    const a = await me(alice); assert.equal(a.credits, 145); assert.ok(new Date(a.renews_at) > new Date());
+    const a = await me(alice); assert.equal(a.credits, 120); assert.ok(new Date(a.renews_at) > new Date());
   });
 
   await t.test('a failed renewal does not refill, and says so', async () => {
     const u = (await L.q`select user_id from profiles where email = 'alice@example.com'`)[0].user_id;
-    await L.rpc('spend_credits', { p_user: u, p_amount: 125, p_reason: 'nationwide_search', p_ref: 'job/x/4' });
+    await L.rpc('spend_credits', { p_user: u, p_amount: 100, p_reason: 'nationwide_search', p_ref: 'job/x/4' });
     const it = sub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400; sub.status = 'past_due';
     await hook(evt('customer.subscription.updated', sub));
     let a = await me(alice); assert.equal(a.credits, 20); assert.equal(a.payment_due, true);
     assert.equal((await call({ action: 'checkout', sku: 'broker' }, alice)).status, 402);
     sub.status = 'active'; await hook(evt('invoice.paid', { id: id('in'), subscription: sub.id }));
-    a = await me(alice); assert.equal(a.credits, 145); assert.equal(a.payment_due, false);
+    a = await me(alice); assert.equal(a.credits, 120); assert.equal(a.payment_due, false);
   });
 
   await t.test('upgrading changes the one subscription, starts a new month and fills the bigger allowance', async () => {
@@ -217,26 +229,26 @@ test('billing', async t => {
     const upd = S.calls.filter(c => c.method === 'POST' && c.path === 'subscriptions/' + sub.id).pop().body;
     assert.equal(upd.billing_cycle_anchor, 'now'); assert.equal(upd.proration_behavior, 'always_invoice'); assert.equal(upd.payment_behavior, 'error_if_incomplete');
     assert.equal(Object.keys(S.subs).length, before);
-    const a = await me(alice); assert.equal(a.plan, 'investor'); assert.equal(a.credits, 520);
+    const a = await me(alice); assert.equal(a.plan, 'investor'); assert.equal(a.credits, 420);
     assert.equal((await call({ action: 'checkout', sku: 'investor' }, alice)).status, 400);
   });
 
   await t.test('a declined card on upgrade changes nothing', async () => {
     await call({ action: 'checkout', sku: 'agent' }, bob); const sid = Object.keys(S.sessions).pop(); pay(sid); await call({ action: 'checkout_confirm', session_id: sid }, bob);
-    assert.equal((await me(bob)).credits, 165);
+    assert.equal((await me(bob)).credits, 140);
     const calls = S.calls.length; S.failNext = null;
     const orig = stripeFailOnUpdate(); const r = await call({ action: 'checkout', sku: 'broker' }, bob); orig();
-    assert.equal(r.status, 402); const b = await me(bob); assert.equal(b.plan, 'agent'); assert.equal(b.credits, 165); assert.ok(S.calls.length > calls);
+    assert.equal(r.status, 402); const b = await me(bob); assert.equal(b.plan, 'agent'); assert.equal(b.credits, 140); assert.ok(S.calls.length > calls);
   });
 
   await t.test('switching down keeps this month\'s credits and bills the lower price from the next renewal', async () => {
     const r = await call({ action: 'checkout', sku: 'agent' }, alice); assert.equal(r.body.changed, true);
     const upd = S.calls.filter(c => c.method === 'POST' && c.path === 'subscriptions/' + sub.id).pop().body;
     assert.equal(upd.proration_behavior, 'none'); assert.equal(upd.billing_cycle_anchor, undefined);
-    let a = await me(alice); assert.equal(a.plan, 'agent'); assert.equal(a.credits, 520);
+    let a = await me(alice); assert.equal(a.plan, 'agent'); assert.equal(a.credits, 420);
     const it = sub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400;
     await hook(evt('invoice.paid', { id: id('in'), subscription: sub.id }));
-    a = await me(alice); assert.equal(a.credits, 145);
+    a = await me(alice); assert.equal(a.credits, 120);
   });
 
   await t.test('the proposal pack is for Broker and Investor; briefs are capped per day', async () => {
@@ -314,13 +326,13 @@ test('billing', async t => {
     await call({ action: 'checkout', sku: 'agent' }, dave); const s = pay(Object.keys(S.sessions).pop());
     await call({ action: 'checkout_confirm', session_id: s.id }, dave); daveSub = S.subs[s.subscription];
     const u = (await L.q`select user_id from profiles where email = 'dave@example.com'`)[0].user_id;
-    await L.rpc('spend_credits', { p_user: u, p_amount: 100, p_reason: 'nationwide_search', p_ref: 'job/d/1' });
+    await L.rpc('spend_credits', { p_user: u, p_amount: 75, p_reason: 'nationwide_search', p_ref: 'job/d/1' });
     // Stripe has rolled into the new month and still says "active", but the renewal bill is not collected yet.
     const it = daveSub.items.data[0]; it.current_period_start += 30 * 86400; it.current_period_end += 30 * 86400; daveSub.latest_invoice = invoice('open');
     await hook(evt('customer.subscription.updated', daveSub));
     let d = await me(dave); assert.equal(d.credits, 25); assert.equal(d.payment_due, false); assert.equal(d.plan, 'agent');
     S.invoices[daveSub.latest_invoice].status = 'paid'; await hook(evt('invoice.paid', { id: daveSub.latest_invoice, subscription: daveSub.id }));
-    d = await me(dave); assert.equal(d.credits, 125);
+    d = await me(dave); assert.equal(d.credits, 100);
   });
 
   await t.test('if the database fails half-way through a renewal or a cancellation, the retry finishes it', async () => {
@@ -331,10 +343,10 @@ test('billing', async t => {
     await L.q`alter function set_credits(uuid, integer, text, text) rename to set_credits_off`;
     assert.equal((await hook(evt('invoice.paid', { id: daveSub.latest_invoice, subscription: daveSub.id }))).status, 500);
     let row = (await L.q`select credits, renews_at from profiles where user_id = ${u}`)[0];
-    assert.equal(row.credits, 75); assert.equal(String(row.renews_at), String(before));
+    assert.equal(row.credits, 50); assert.equal(String(row.renews_at), String(before));
     await L.q`alter function set_credits_off(uuid, integer, text, text) rename to set_credits`;
     assert.equal((await hook(evt('invoice.paid', { id: daveSub.latest_invoice, subscription: daveSub.id }))).status, 200);
-    assert.equal((await me(dave)).credits, 125);
+    assert.equal((await me(dave)).credits, 100);
     daveSub.status = 'canceled';
     await L.q`alter function set_credits(uuid, integer, text, text) rename to set_credits_off`;
     assert.equal((await hook(evt('customer.subscription.deleted', daveSub))).status, 500);
@@ -413,7 +425,7 @@ test('billing', async t => {
     const idx = await L.q`select 1 as x from pg_indexes where indexname = 'credit_ledger_refund_once'`;
     assert.equal(idx.length, 1);
     const ver = await L.q`select value from meta where key = 'schema_version'`;
-    assert.equal(ver[0].value, '15');
+    assert.equal(ver[0].value, '16');
   });
 
   await t.test('a subscriber duplicate refund does not keep the extra bought credits', async () => {
@@ -642,6 +654,60 @@ test('billing', async t => {
     const blocked = await rate.allowDb(L.q, ip, 'listings');
     assert.equal(blocked.ok, false);
     assert.ok(blocked.retry >= 1);
+  });
+
+  await t.test('a live Stripe key does not create or charge a price', async () => {
+    const prev = process.env.STRIPE_SECRET_KEY;
+    process.env.STRIPE_SECRET_KEY = 'sk_live_not_used';
+    try {
+      const r = await call({ action: 'checkout', sku: 'agent' }, alice);
+      assert.equal(r.status, 503);
+      assert.match(r.body.error, /live mode/);
+      assert.equal(S.calls.filter(c => c.path === 'prices' && c.method === 'POST').length, 0);
+    } finally { process.env.STRIPE_SECRET_KEY = prev; }
+  });
+
+  await t.test('a Regrid search is saved with its source and is not fetched again', async () => {
+    const token = await signIn('regrid@example.com');
+    const u = (await L.q`select user_id from profiles where email = 'regrid@example.com'`)[0].user_id;
+    await L.rpc('add_credits', { p_user: u, p_amount: 40, p_reason: 'pack:search40', p_ref: 'cs_test_regrid_pack' });
+    process.env.REGRID_API_KEY = 'test-regrid-key';
+    process.env.REGRID_USD_PER_RECORD = '0.03';
+    process.env.REGRID_MONTHLY_BUDGET_USD = '5';
+    APIFY.regridCalls = 0;
+    APIFY.regridSawToken = false;
+    APIFY.regrid = { parcels: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { ll_uuid: '11111111-1111-1111-1111-111111111111', fields: { owner: 'RECORD OWNER', saddno: '9', saddstr: 'OAK', saddsttyp: 'ST', scity: 'AUSTIN', state2: 'TX', szip: '78701', county: 'TRAVIS', parcelnumb: 'P1', parval: 120000, landval: 40000, improvval: 0, ll_gisacre: 2.5, usedesc: 'VACANT LAND', ll_last_refresh: '2024-06-01' } } }] } };
+    try {
+      const r = await call({ action: 'search_start', state: 'TX', city: 'Austin', count: 20, land_use: 'vacant' }, token);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.status, 'done');
+      assert.equal(r.body.source, 'regrid');
+      assert.equal(APIFY.regridCalls, 1);
+      assert.equal(APIFY.regridSawToken, true);
+      assert.equal((await me(token)).credits, 39);
+      const job = (await L.q`select records, result from searches where user_id = ${u} and kind = 'regrid' order by id desc limit 1`)[0];
+      assert.equal(job.records, 1);
+      const row = job.result[0];
+      assert.equal(row.source_name, 'Regrid');
+      assert.equal(row.owner, 'RECORD OWNER');
+      assert.equal(row.provenance.owner.source, 'Regrid');
+      assert.ok(row.pulled_at);
+      assert.equal(row.source_as_of, '2024-06-01');
+      const again = await call({ action: 'search_start', state: 'TX', city: 'Austin', count: 20, land_use: 'vacant' }, token);
+      assert.equal(again.status, 200, JSON.stringify(again.body));
+      assert.equal(APIFY.regridCalls, 1);
+      const costs = await L.q`select cost_usd::float as cost, records from usage_events where user_id = ${u} and kind = 'regrid' order by id`;
+      assert.equal(costs.length, 2);
+      assert.equal(costs[0].cost, 0.03);
+      assert.equal(costs[0].records, 1);
+      assert.equal(costs[1].cost, 0);
+      assert.equal(costs[1].records, 0);
+    } finally {
+      delete process.env.REGRID_API_KEY;
+      delete process.env.REGRID_USD_PER_RECORD;
+      delete process.env.REGRID_MONTHLY_BUDGET_USD;
+      APIFY.regrid = null;
+    }
   });
 
   await t.test('the ledger adds up to every balance', async () => {

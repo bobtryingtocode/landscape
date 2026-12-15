@@ -25,7 +25,7 @@ vercel.json
 
 ## Pricing (set in `api/_lib.js` → `PLANS` and `LIMITS`)
 
-One credit is one parcel record with its owner data. The pricing screen, checkout, limits and feature gates all read the same table, so changing a number there changes it everywhere.
+One credit is one owner record that comes back. The pricing screen, checkout, limits and feature gates all read the same table, so changing a number there changes it everywhere. Monthly credit counts are `BUNDLED_CREDITS` in `api/_lib.js`.
 
 **One-time searches** — pay once, no subscription; these credits never expire.
 
@@ -33,14 +33,13 @@ One credit is one parcel record with its owner data. The pricing screen, checkou
 |---|---|---|---|
 | Single search | $5 | 20 | $0.25 |
 | Double search | $10 | 40 | $0.25 |
-| Market sweep | $25 | 100 | $0.25 |
 
-**Editions** — monthly, cancel any time; the allowance refills at each renewal and does not roll over.
+**Editions** — monthly, cancel any time; the allowance refills at each renewal and does not roll over. The credit counts are the proposal in `docs/DECISIONS.md` (D7).
 
 | | Free | Agent Edition | Broker Edition | Investor Edition |
 |---|---|---|---|---|
-| Price | $0 | **$25 / month** | **$50 / month** | **$75 / month** |
-| Parcel records each month | pay per search | 125 | 300 | 500 |
+| Price | $0 | **$20 / month** | **$40 / month** | **$60 / month** |
+| Parcel records each month | pay per search | 100 | 240 | 400 |
 | Per parcel | $0.25 | $0.20 | $0.17 | $0.15 |
 | Nationwide searches a day | 3 | 10 | 25 | 50 |
 | Single-address owner lookups a day | 10 | 30 | 75 | 150 |
@@ -127,7 +126,7 @@ This app is a static `index.html` + Vercel functions (not Next.js), so sessions 
 **Production snippet hook:** if you have a provider-console or dashboard snippet to paste for go-live (client IDs, Apple Services ID, custom redirect allowlist, etc.), apply it in the Supabase / Google / GitHub / Apple consoles — it is not stored in this repo. Leave secrets out of git and chat; set them in those dashboards and in Vercel env.
 
 ### 4. Stripe (payments)
-1. In Stripe → Developers → API keys, copy the **Secret key** and add it in Vercel as `STRIPE_SECRET_KEY`. Redeploy. That alone turns purchases on: the products and prices create themselves in Stripe the first time each one is bought, and a purchase is confirmed the moment the customer returns from checkout.
+1. In Stripe test mode, create a Price for each offer ($5, $10, $20/month, $40/month, $60/month) and set `STRIPE_PRICE_SEARCH20`, `STRIPE_PRICE_SEARCH40`, `STRIPE_PRICE_AGENT`, `STRIPE_PRICE_BROKER`, and `STRIPE_PRICE_INVESTOR` to those test Price ids. Add the **test** secret key as `STRIPE_SECRET_KEY` (`sk_test_…`). The app does not create Prices, and a live key is refused. A purchase is confirmed when the customer returns from checkout.
 2. Recommended (keeps renewals and cancellations up to date the minute they happen, instead of the next time the customer opens the app): Developers → Webhooks → **Add endpoint** `https://<your app>/api/stripe-webhook` with events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`. Copy the signing secret into `STRIPE_WEBHOOK_SECRET` on Vercel and redeploy.
 3. **Customer billing portal** ("Manage billing" in the Account card): opens a Stripe Customer Portal session for the signed-in user. The API creates a portal configuration the first time it is needed (invoice history, payment-method update, cancel at period end), so no Dashboard setup is required. Optional: Stripe → Settings → Billing → Customer portal to customize branding / allowed features for the default configuration.
 

@@ -11,13 +11,7 @@ Nationwide search, customer sign-in email, and Claude are off in production beca
 
 Needs the owner, in Vercel, without pasting secrets into chat or git: `APIFY_TOKEN`, `APIFY_MONTHLY_BUDGET_USD`, `NATIONWIDE_ENABLED=true` (production only, after the budget), `RESEND_API_KEY` and a verified `MAIL_FROM`, `ANTHROPIC_API_KEY` if briefs should work, and a decision to switch Stripe from test to live. Also enable at least one Supabase Auth provider if Google / GitHub / Apple sign-in should appear.
 
-This cycle will not spend money, create live prices, or turn nationwide on.
-
-### B2. Monthly prices and the $25 pack — blocked
-Code charges Agent $25, Broker $50, Investor $75, plus a $25 / 100-parcel pack. The brief says monthly plans at $20 / $40 / $60 and pay-as-you-go at $5 / 20 and $10 / 40 only. Changing prices is forbidden until the owner picks one table. Draft only: `docs/DECISIONS.md`.
-
-### B3. Records provider — blocked
-The brief names Regrid. The product reads county rolls through Apify and, in New Hampshire, GRANIT plus Vision. Switching providers changes cost, license, and what can be shown. Do not switch until the owner says so.
+This cycle will not spend money, create live prices, or turn nationwide on. Add `REGRID_API_KEY`, `REGRID_MONTHLY_BUDGET_USD`, and `REGRID_USD_PER_RECORD` when you want Regrid to run. Add the five `STRIPE_PRICE_*` test Price ids before checkout can charge. Stripe stays in test mode.
 
 ### B4. Legal copy — blocked
 Terms, privacy, the "not an appraisal / not legal advice / not brokerage" disclaimer, CAN-SPAM address line, and outreach templates need the owner (and counsel if they choose). Do not publish legal copy from this repo until they approve. A draft disclaimer is in `docs/DECISIONS.md` for review, not in the app.
@@ -34,16 +28,13 @@ Neon production verifies the certificate. A Supabase URL without `DB_SSL_CA` con
 ### 2. Customer cannot sign in or search the US until B1 is done — blocked
 Depends on B1. The code path exists.
 
-### 3. Credit rule does not match the brief — blocked
-Brief: a credit is consumed when a candidate is fully analyzed. Code: a credit is consumed when an owner record comes back. Do not change the rule until the owner confirms which one they sell. Related to B2. The screen now says a search reserves credits and charges one per parcel that comes back. That sentence describes today's rule. It is not a change to the rule.
-
-### 4. Receipts and plan changes are only inside Stripe — open
+### 3. Receipts and plan changes are only inside Stripe — open
 The app can open the billing portal. There is no in-app receipt list. Acceptable short term if the portal keeps working. Do not build a second processor.
 
 ## 3. Raises analysis quality
 
-### 5. Every number needs a source and a pull date — open
-Assessor URL is stored sometimes. Assessed value, sale, and score inputs should show where they came from and when. If a source was not called, say so. Never fill the gap with a guess.
+### 4. Every number needs a source and a pull date — open
+Nationwide Regrid and county-roll results now carry a source and a pull date on each field, and the parcel card shows them. New Hampshire Vision cards still only store the assessor URL. Scores still do not name a source. If a source was not called, say so. Never fill the gap with a guess.
 
 ### 6. Sold comps are typed in by hand — open
 Fair value uses the user's `$/acre` or `$/sqft`. There is no sold-comp list with date, price, size, and distance. Add comps only from a real source, and show confidence as low when the only input is a typed ratio.
@@ -54,8 +45,8 @@ Wetlands, slope, setbacks, and easements are not measured. The build score alrea
 ### 8. Off-market signals still missing — open
 Not scored yet, and only if the record actually contains them: multi-parcel owner, nearby sales, expired or withdrawn listing, tax lien as its own field. Do not infer occupancy. Do not add age, family status, or any proxy.
 
-### 9. Cache parcel records and count data cost per search — open
-The same county search pays Apify again. Cache by parcel id and source date. Keep writing `usage_events`. Show that cost on the owner usage card per search, which it already does in aggregate.
+### 9. Cache Apify county-roll pulls — open
+Regrid parcels are cached by parcel id and pull date, and a repeated filter is not sent again. An Apify area export is still requested every time that path runs. Keep writing `usage_events`.
 
 ## 4. Agent features
 
@@ -95,6 +86,15 @@ Pricing is already on the landing screen, and the sample set is labeled made-up.
 No uptime check beyond `/api/health`. No log of exports. No tested restore. Each release should say how to roll back the Vercel deployment. Add these before calling the product launch-ready.
 
 ## Done
+
+### Prices match the approved table — done, cycle 3
+Monthly plans are $20 / $40 / $60. Packs are $5 / 20 and $10 / 40. The $25 / $50 / $75 plans and the $25 / 100 pack are gone. Checkout reads test-mode Price ids from the environment and will not create a live price. Bundled credit counts are proposed in `docs/DECISIONS.md` D7 and live in `BUNDLED_CREDITS`.
+
+### One credit is one owner record returned — done, cycle 3
+The owner confirmed the rule. The nationwide form says it before Find runs.
+
+### Regrid is the primary nationwide source — done, cycle 3
+County rolls (Apify, and New Hampshire GRANIT / Vision) are the fallback. Regrid is off and labeled unavailable until `REGRID_API_KEY` and a monthly cap are set. Records are cached. Tests use fixtures and do not call Regrid.
 
 ### Public assessor and listings calls are limited per network — done, cycle 2
 Street 30, parcel 180, lookup 40, listings 15, each per 10 minutes. Counted in memory and in `rate_hits` when Postgres is connected.
