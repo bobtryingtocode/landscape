@@ -45,6 +45,16 @@ test('a zero or a rejected amount is not described as missing', () => {
   assert.doesNotMatch(zeroText, /no price was available/);
 });
 
+test('land without a total, and a zero price, are not reported as a sale', () => {
+  const text = exp.text({ address: 'Lot', assessed_total: 0, assessed_land: 88000, price_paid: 0 }, { count: 0 }, null);
+  assert.match(text, /No assessed total/);
+  assert.match(text, /Assessed land: \$88,000\.00/);
+  assert.match(text, /land portion only/);
+  assert.match(text, /No sale price/);
+  assert.doesNotMatch(text, /Assessed total: \$88,000\.00/);
+  assert.doesNotMatch(text, /deed: \$0/);
+});
+
 test('the native bundle copies the export script', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'mobile', 'scripts', 'sync-www.mjs'), 'utf8');
   assert.match(src, /export-screen\.js/);

@@ -17,10 +17,13 @@
     const out = ['Landscape export', p.address || 'Parcel'];
     if (p.town) out.push(p.town);
     if (p.demo) out.push('Sample data. The roll numbers on this parcel are made up.');
-    out.push(p.assessed_total > 0
-      ? 'Assessed total: ' + money(p.assessed_total) + '. From the record stored on this parcel. Not a sale.'
+    const assessedTotal = Number(p.assessed_total);
+    const assessedLand = Number(p.assessed_land);
+    out.push(assessedTotal > 0
+      ? 'Assessed total: ' + money(assessedTotal) + '. From the record stored on this parcel. Not a sale.'
       : 'No assessed total on this parcel.');
-    if (p.price_paid != null && p.price_paid !== '' && Number.isFinite(Number(p.price_paid))) {
+    if (assessedLand > 0 && assessedLand !== assessedTotal) out.push('Assessed land: ' + money(assessedLand) + '. This is the land portion only. It is not the assessed total, and it is not a sale.');
+    if (p.price_paid != null && p.price_paid !== '' && Number(p.price_paid) > 0) {
       out.push('This parcel\'s own deed: ' + money(Number(p.price_paid)) + (p.year_acquired ? ' (' + p.year_acquired + ').' : '.') + ' Not a comp.');
     } else out.push('No sale price on this parcel.');
     if (!valueRange || !valueRange.count) out.push('Value: No comps. Source unavailable.');
