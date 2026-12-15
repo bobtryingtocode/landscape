@@ -27,6 +27,10 @@
   function normalizeStage(id) {
     return stageLabel(id) ? id : '';
   }
+  function copyHeld(list, sharedDefault) {
+    if (!Array.isArray(list) || list === sharedDefault) return [];
+    return list.slice();
+  }
   function stageFor(parcel, stages) {
     if (!parcel || !stages) return '';
     return normalizeStage(stages[parcel.id]);
@@ -102,7 +106,7 @@
     return tabs(which) + body;
   }
   return {
-    STAGES, esc, money, stageLabel, normalizeStage, stageFor, stageOptions,
+    STAGES, esc, money, stageLabel, normalizeStage, stageFor, copyHeld, stageOptions,
     sumKnown, assessedAmounts, valueAmounts, page,
   };
 });

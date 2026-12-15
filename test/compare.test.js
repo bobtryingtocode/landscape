@@ -4,6 +4,18 @@ const fs = require('fs');
 const path = require('path');
 const board = require('../compare-screen');
 
+test('a missing portfolio list does not share the default array', () => {
+  const shared = [];
+  const first = board.copyHeld(shared, shared);
+  first.push('p1');
+  assert.deepEqual(shared, []);
+  assert.deepEqual(board.copyHeld(shared, shared), []);
+  const kept = board.copyHeld(['p2'], shared);
+  kept.push('p3');
+  assert.deepEqual(board.copyHeld(['p2'], shared), ['p2']);
+  assert.deepEqual(board.copyHeld(null, shared), []);
+});
+
 test('a stage is only the one the user stored', () => {
   const parcel = { id: 'p1', owner: 'Sample estate (not a real owner)', year_acquired: 1961, how_acquired: 'inherit' };
   assert.equal(board.stageFor(parcel, {}), '');
