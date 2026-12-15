@@ -1,7 +1,7 @@
-// Deal maths. Pure functions: the same inputs always return the same numbers.
+// Value maths. Pure functions: the same inputs always return the same numbers.
 // Nothing here fetches data, and nothing here describes a person.
 // A missing input comes back as null. A result is never built on a silent zero.
-// Interest rate, rent, and costs are whatever the caller passes. This file does not store today's rates.
+// Comps are whatever the caller passes. This file does not look up a sale.
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -10,7 +10,6 @@
   // Draft wording for later screens. Not shown in the app, and not approved as legal text.
   const DRAFT_DISCLAIMERS = {
     value: 'Draft, not approved: This value is an estimate from the comps supplied here. It is not an appraisal.',
-    costs: 'Draft, not approved: Repair and build figures are a planning range. Get a contractor quote before you rely on them.',
     returns: 'Draft, not approved: Returns are a planning estimate. They are not tax, legal, or investment advice.',
     payment: 'Draft, not approved: The payment is for planning. It is not a loan offer or a commitment to lend.',
   };
@@ -19,19 +18,23 @@
     if (!Number.isFinite(n)) return null;
     return Math.round(n * 100) / 100;
   }
-  function missing() {
-    return null;
+
+  function entered(v) {
+    if (v == null || v === '') return null;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    const s = String(v).trim().replace(/[$,%\s]/g, '');
+    if (s === '' || s === '-' || s === '.' || s === '-.') return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
   }
 
   function monthlyPrincipalAndInterest(principal, annualRatePercent, years) {
-    if (!Number.isFinite(principal) || !Number.isFinite(annualRatePercent) || !Number.isFinite(years)) return missing();
-    if (principal < 0 || annualRatePercent < 0 || years <= 0) return missing();
+    if (!Number.isFinite(principal) || !Number.isFinite(annualRatePercent) || !Number.isFinite(years)) return null;
+    if (principal < 0 || annualRatePercent < 0 || years <= 0) return null;
     const months = Math.round(years * 12);
-    if (months <= 0) return missing();
+    if (months <= 0) return null;
     const formula = 'Payment = loan × monthly rate × (1 + monthly rate) ^ months ÷ ((1 + monthly rate) ^ months − 1). At 0% interest the payment is the loan divided by the number of months.';
-    if (principal === 0) {
-      return { payment: 0, totalInterest: 0, totalPaid: 0, months, formula };
-    }
+    if (principal === 0) return { payment: 0, totalInterest: 0, totalPaid: 0, months, formula };
     if (annualRatePercent === 0) {
       const payment = roundMoney(principal / months);
       return { payment, totalInterest: 0, totalPaid: roundMoney(principal), months, formula };
@@ -44,50 +47,101 @@
     return { payment, totalInterest, totalPaid, months, formula };
   }
 
-  function capRate(netOperatingIncome, price) {
-    if (!Number.isFinite(netOperatingIncome) || !Number.isFinite(price) || price <= 0) return missing();
-    const ratio = netOperatingIncome / price;
+  function netOperatingIncome(input) {
+    const d = input || {};
+    if (!Number.isFinite(d.rentAnnual) || !Number.isFinite(d.vacancyRate) || !Number.isFinite(d.operatingExpenses)) return null;
+    if (d.rentAnnual < 0 || d.vacancyRate < 0 || d.vacancyRate > 1 || d.operatingExpenses < 0) return null;
+    const vacancyLoss = roundMoney(d.rentAnnual * d.vacancyRate);
+    return {
+      amount: roundMoney(d.rentAnnual - vacancyLoss - d.operatingExpenses),
+      vacancyLoss,
+      formula: 'Net operating income = yearly rent − vacancy − operating expenses. It does not subtract the loan.',
+    };
+  }
+
+  function capRate(netOperatingIncomeAmount, price) {
+    if (!Number.isFinite(netOperatingIncomeAmount) || !Number.isFinite(price) || price <= 0) return null;
+    const ratio = netOperatingIncomeAmount / price;
     return { ratio: roundMoney(ratio * 10000) / 10000, percent: roundMoney(ratio * 10000) / 100, formula: 'Cap rate = yearly net operating income ÷ price.' };
   }
 
   function cashOnCash(yearlyCashFlow, cashInvested) {
-    if (!Number.isFinite(yearlyCashFlow) || !Number.isFinite(cashInvested) || cashInvested <= 0) return missing();
+    if (!Number.isFinite(yearlyCashFlow) || !Number.isFinite(cashInvested) || cashInvested <= 0) return null;
     const ratio = yearlyCashFlow / cashInvested;
     return { ratio: roundMoney(ratio * 10000) / 10000, percent: roundMoney(ratio * 10000) / 100, formula: 'Cash-on-cash return = yearly cash flow after loan payments ÷ cash invested.' };
   }
 
-  function debtCoverageRatio(netOperatingIncome, yearlyLoanPayments) {
-    if (!Number.isFinite(netOperatingIncome) || !Number.isFinite(yearlyLoanPayments) || yearlyLoanPayments <= 0) return missing();
-    return { ratio: roundMoney((netOperatingIncome / yearlyLoanPayments) * 100) / 100, formula: 'Debt coverage = yearly net operating income ÷ yearly loan payments.' };
+  function debtCoverageRatio(netOperatingIncomeAmount, yearlyLoanPayments) {
+    if (!Number.isFinite(netOperatingIncomeAmount) || !Number.isFinite(yearlyLoanPayments) || yearlyLoanPayments <= 0) return null;
+    return { ratio: roundMoney((netOperatingIncomeAmount / yearlyLoanPayments) * 100) / 100, formula: 'Debt coverage = yearly net operating income ÷ yearly loan payments.' };
   }
 
-  function flipProfit(input) {
+  function yearlyFromPaymentDeal(deal) {
+    if (!deal) return null;
+    const price = entered(deal.price);
+    const rate = entered(deal.annualRatePercent);
+    const years = entered(deal.years);
+    const downPercent = entered(deal.downPercent);
+    let down = entered(deal.downPayment);
+    if (down == null && price != null && downPercent != null) down = roundMoney(price * downPercent / 100);
+    if (price == null || down == null || rate == null || rate < 0 || years == null || years <= 0) return null;
+    const loan = roundMoney(Math.max(0, price - down));
+    const pi = monthlyPrincipalAndInterest(loan, rate, years);
+    if (!pi) return null;
+    return { yearly: roundMoney(pi.payment * 12), monthly: pi.payment };
+  }
+
+  function savedRepairTotal(sheet) {
+    const lines = sheet && sheet.lines;
+    if (!lines || !lines.length) return { total: null, incomplete: false };
+    let sum = 0;
+    for (const line of lines) {
+      const n = entered(line && line.amount);
+      if (n == null || n < 0) return { total: null, incomplete: true };
+      sum += n;
+    }
+    return { total: roundMoney(sum), incomplete: false };
+  }
+
+  function returnContext(parcel, stores) {
+    const s = stores || {};
+    const valued = s.values ? valueSheet(parcel, s.values) : null;
+    const loan = yearlyFromPaymentDeal(s.deal);
+    const repairs = savedRepairTotal(s.costs);
+    return {
+      valueLikely: valued && valued.range && valued.range.count ? valued.range.likely : null,
+      valueCount: valued && valued.range ? valued.range.count : 0,
+      yearlyLoan: loan ? loan.yearly : null,
+      monthlyPayment: loan ? loan.monthly : null,
+      repairTotal: repairs.total,
+      repairIncomplete: repairs.incomplete,
+    };
+  }
+
+  function dealReturns(input) {
     const d = input || {};
-    const fields = ['arv', 'purchase', 'repairs', 'buyingAndHolding', 'sellingCostRate'];
-    for (const key of fields) if (!Number.isFinite(d[key]) || d[key] < 0) return missing();
-    const sellingCosts = roundMoney(d.arv * d.sellingCostRate);
-    const profit = roundMoney(d.arv - d.purchase - d.repairs - d.buyingAndHolding - sellingCosts);
-    return {
-      profit,
-      sellingCosts,
-      formula: 'Profit = after-repair value − purchase − repairs − buying and holding costs − selling costs. Selling costs are the after-repair value times the selling-cost rate.',
-    };
-  }
-
-  function maxOfferByRule(arv, repairs, rule) {
-    const share = rule == null ? 0.7 : rule;
-    if (!Number.isFinite(arv) || !Number.isFinite(repairs) || !Number.isFinite(share)) return missing();
-    if (arv < 0 || repairs < 0 || share < 0) return missing();
-    return {
-      offer: roundMoney(arv * share - repairs),
-      rule: share,
-      formula: 'Maximum offer = after-repair value × rule − repairs. The 70% rule uses 0.70.',
-    };
+    const rent = entered(d.rentAnnual);
+    const vacancyPercent = entered(d.vacancyPercent);
+    const expenses = entered(d.operatingExpenses);
+    const price = entered(d.price);
+    const yearlyLoan = entered(d.yearlyLoanPayment);
+    const cashIn = entered(d.cashInvested);
+    const vacancyRate = vacancyPercent == null ? null : vacancyPercent / 100;
+    const noi = netOperatingIncome({ rentAnnual: rent, vacancyRate, operatingExpenses: expenses });
+    const cap = noi ? capRate(noi.amount, price) : null;
+    const cashFlow = noi && yearlyLoan != null && yearlyLoan >= 0 ? roundMoney(noi.amount - yearlyLoan) : null;
+    const coc = cashFlow != null ? cashOnCash(cashFlow, cashIn) : null;
+    const coverage = noi ? debtCoverageRatio(noi.amount, yearlyLoan) : null;
+    const missingIncome = [];
+    if (rent == null) missingIncome.push('yearly rent');
+    if (vacancyPercent == null) missingIncome.push('vacancy');
+    if (expenses == null) missingIncome.push('operating expenses');
+    return { rent, vacancyPercent, expenses, price, yearlyLoan, cashIn, noi, cap, cashFlow, coc, coverage, missingIncome };
   }
 
   function adjustComp(input) {
     const d = input || {};
-    if (!Number.isFinite(d.soldPrice)) return missing();
+    if (!Number.isFinite(d.soldPrice)) return null;
     const perSqft = Number.isFinite(d.perSqft) ? d.perSqft : null;
     const compSqft = Number.isFinite(d.compSqft) ? d.compSqft : null;
     const subjectSqft = Number.isFinite(d.subjectSqft) ? d.subjectSqft : null;
@@ -117,22 +171,51 @@
     return { low: sorted[0], likely, high: sorted[sorted.length - 1], count: sorted.length, note, formula: 'Low, likely, and high come only from the adjusted comp prices supplied.' };
   }
 
-  function netOperatingIncome(input) {
-    const d = input || {};
-    if (!Number.isFinite(d.rentAnnual) || !Number.isFinite(d.vacancyRate) || !Number.isFinite(d.operatingExpenses)) return missing();
-    if (d.vacancyRate < 0 || d.operatingExpenses < 0) return missing();
-    const vacancyRate = d.vacancyRate;
-    const operatingExpenses = d.operatingExpenses;
-    const vacancyLoss = roundMoney(d.rentAnnual * vacancyRate);
-    return {
-      amount: roundMoney(d.rentAnnual - vacancyLoss - operatingExpenses),
-      vacancyLoss,
-      formula: 'Net operating income = yearly rent − vacancy − operating expenses. It does not subtract the loan.',
-    };
+  function valueSheet(parcel, sheet) {
+    const rawSqft = entered(parcel && parcel.sqft);
+    const subjectSqft = rawSqft != null && rawSqft > 0 ? rawSqft : null;
+    const perSqft = entered(sheet && sheet.perSqft);
+    const rows = [];
+    for (const c of (sheet && sheet.comps) || []) {
+      const sold = entered(c && c.soldPrice);
+      const compSqftRaw = entered(c && c.sqft);
+      const compSqft = compSqftRaw != null && compSqftRaw > 0 ? compSqftRaw : null;
+      if (sold == null) {
+        rows.push({ included: false, label: (c && c.label) || '', soldPrice: null, adjusted: null, sizeAdjustment: null, formula: 'Sold price is missing, so this row is not in the range.', soldDate: (c && c.soldDate) || '', miles: entered(c && c.miles) });
+        continue;
+      }
+      const adj = adjustComp({ soldPrice: sold, compSqft, subjectSqft, perSqft });
+      rows.push({
+        included: adj && adj.adjusted != null,
+        label: (c && c.label) || '',
+        soldPrice: sold,
+        adjusted: adj && adj.adjusted,
+        sizeAdjustment: adj && adj.sizeAdjustment,
+        formula: adj ? adj.formula : '',
+        soldDate: (c && c.soldDate) || '',
+        miles: entered(c && c.miles),
+      });
+    }
+    const range = valueFromComps(rows.filter(r => r.included).map(r => r.adjusted));
+    return { rows, range, subjectSqft, perSqft };
   }
 
-  // Program rules, not prices. The interest rate is never filled in here.
-  // Reviewed 15 December 2026 against the pages named below.
+  function flipProfit(input) {
+    const d = input || {};
+    const fields = ['arv', 'purchase', 'repairs', 'buyingAndHolding', 'sellingCostRate'];
+    for (const key of fields) if (!Number.isFinite(d[key]) || d[key] < 0) return null;
+    const sellingCosts = roundMoney(d.arv * d.sellingCostRate);
+    const profit = roundMoney(d.arv - d.purchase - d.repairs - d.buyingAndHolding - sellingCosts);
+    return { profit, sellingCosts, formula: 'Profit = after-repair value − purchase − repairs − buying and holding costs − selling costs. Selling costs are the after-repair value times the selling-cost rate.' };
+  }
+
+  function maxOfferByRule(arv, repairs, rule) {
+    const share = rule == null ? 0.7 : rule;
+    if (!Number.isFinite(arv) || !Number.isFinite(repairs) || !Number.isFinite(share)) return null;
+    if (arv < 0 || repairs < 0 || share < 0) return null;
+    return { offer: roundMoney(arv * share - repairs), rule: share, formula: 'Maximum offer = after-repair value × rule − repairs. The 70% rule uses 0.70.' };
+  }
+
   const LOAN_PRESETS = [
     { id: 'conventional', label: 'Conventional', years: 30, downPercent: 20, source: 'Consumer Financial Protection Bureau: private mortgage insurance is usually required when the down payment is under 20%.', sourceUrl: 'https://www.consumerfinance.gov/ask-cfpb/what-is-private-mortgage-insurance-en-122/', reviewed: '2026-12-15' },
     { id: 'fha', label: 'FHA', years: 30, downPercent: 3.5, source: 'HUD and the Consumer Financial Protection Bureau: an FHA purchase can be as little as 3.5% down. Landscape does not look at a credit score, and it does not fill in a mortgage-insurance premium.', sourceUrl: 'https://www.consumerfinance.gov/owning-a-home/fha-loans/', reviewed: '2026-12-15' },
@@ -141,15 +224,6 @@
     { id: 'jumbo', label: 'Above conforming limit', years: 30, downPercent: 20, source: 'FHFA, 25 November 2025: the 2026 baseline conforming limit for a one-unit home is $832,750 in most counties. High-cost counties are higher. This is the national baseline, not a county lookup.', sourceUrl: 'https://www.fhfa.gov/news/news-release/fhfa-announces-conforming-loan-limit-values-for-2026', reviewed: '2026-12-15' },
   ];
   const CONFORMING_BASELINE_2026 = 832750;
-
-  function entered(v) {
-    if (v == null || v === '') return null;
-    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-    const s = String(v).trim().replace(/[$,%\s]/g, '');
-    if (s === '' || s === '-' || s === '.' || s === '-.') return null;
-    const n = Number(s);
-    return Number.isFinite(n) ? n : null;
-  }
 
   function dealPayment(input) {
     const d = input || {};
@@ -188,9 +262,7 @@
     else cashParts.push(['points', pointsCost]);
     const missingCash = cashParts.filter(([, n]) => n == null).map(([name]) => name);
     let cashToClose = null;
-    if (!missingCash.length) {
-      cashToClose = roundMoney(cashParts.reduce((sum, [name, n]) => sum + (name === 'seller credits' ? -n : n), 0));
-    }
+    if (!missingCash.length) cashToClose = roundMoney(cashParts.reduce((sum, [name, n]) => sum + (name === 'seller credits' ? -n : n), 0));
     const missingForPayment = [];
     if (price == null) missingForPayment.push('a purchase price');
     if (down == null) missingForPayment.push('a down payment');
@@ -229,20 +301,9 @@
   }
 
   return {
-    DRAFT_DISCLAIMERS,
-    LOAN_PRESETS,
-    CONFORMING_BASELINE_2026,
-    roundMoney,
-    monthlyPrincipalAndInterest,
-    capRate,
-    cashOnCash,
-    debtCoverageRatio,
-    flipProfit,
-    maxOfferByRule,
-    adjustComp,
-    valueFromComps,
-    netOperatingIncome,
-    dealPayment,
-    entered,
+    DRAFT_DISCLAIMERS, roundMoney, entered, adjustComp, valueFromComps, valueSheet,
+    monthlyPrincipalAndInterest, netOperatingIncome, capRate, cashOnCash, debtCoverageRatio,
+    yearlyFromPaymentDeal, savedRepairTotal, returnContext, dealReturns,
+    flipProfit, maxOfferByRule, LOAN_PRESETS, CONFORMING_BASELINE_2026, dealPayment,
   };
 });
