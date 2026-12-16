@@ -4,7 +4,7 @@ Cycle 1 audit, 15 December 2026. This describes the repository as it is, checked
 
 ## What this is
 
-Landscape is a single-page web app for people researching land and homes, on the market and off. A buyer can score a parcel, see why, draft an offer or a letter, and open Value or Returns on that parcel. Value shows a low, likely, and high figure only from sales the user types. Returns uses rent, vacancy, and operating expenses only after the user types them. A price can come from a value range already typed, and a yearly loan payment can come from a payment already entered. Neither is invented, and rent is not looked up. The county or town roll already stored on the parcel is shown beside that range and is not treated as a sale. If the parcel has no sales typed in, the range stays blank and says the source is unavailable. This screen does not call Regrid, a listing site, or the county again. An agent can switch into an agent voice for the same letter. Nationwide owner records are metered with credits and Stripe. New Hampshire parcel and assessor pulls do not use credits.
+Landscape is a single-page web app for people researching land and homes, on the market and off. A buyer can score a parcel, see why, draft an offer or a letter, and open Value, Returns, or Compare on that parcel. Compare lists the shortlist. A pipeline stage and a portfolio mark are stored on this device only, and only when you set them. Value shows a low, likely, and high figure only from sales the user types. Returns uses rent, vacancy, and operating expenses only after the user types them. A price can come from a value range already typed, and a yearly loan payment can come from a payment already entered. Neither is invented, and rent is not looked up. The county or town roll already stored on the parcel is shown beside that range and is not treated as a sale. If the parcel has no sales typed in, the range stays blank and says the source is unavailable. This screen does not call Regrid, a listing site, or the county again. An agent can switch into an agent voice for the same letter. Nationwide owner records are metered with credits and Stripe. New Hampshire parcel and assessor pulls do not use credits.
 
 There is no separate frontend build. `index.html` is the app. `api/` is four Vercel functions. Postgres (Neon in production today; Supabase is also supported) holds accounts, sessions, credits, and search jobs.
 
@@ -58,7 +58,7 @@ The browser keeps the working set of parcels on the device. The server does not 
 | Parcel detail | Deal dial, sell-likelihood reasons, offer ideas, letter, Claude buttons, print, Value | Opens from a card. Not in the tab bar. |
 | Value | Low, likely, and high from sales you type. Assessed total and this parcel's own deed stay beside the range. | No sign-in and no credits. A blank range means no sale was typed. A Regrid line appears only when that record is already on the parcel. |
 | Returns | Net operating income, cap rate, cash-on-cash, and debt coverage from numbers you type. | Rent and vacancy start blank. A saved value or payment is labelled and can be used. No rent feed. |
-| Compare | Table of the shortlist | Every saved parcel, not capped at 4. |
+| Compare | Shortlist, pipeline stages, and a portfolio of parcels you mark | Stages are Identified, Contacted, Responded, Meeting, Offer, and Closed. A total is shown only when every parcel in it already has that figure. No new database table. |
 | Data | Manual parcel form, NH live pull, nationwide search, account and pricing, CSV import, backup, name and brokerage for letters, owner usage panel | Nationwide controls lock until sign-in. |
 
 Phone layout: tab bar with Start, Search, Parcels, Compare, Data. Desktop: the same sections in the top bar. Light theme only. Installable: web manifest and a service worker cache the shell. No install prompt, no dark theme.
@@ -121,7 +121,7 @@ Off-market rank: sort by deal × likelihood exists. There is no scheduled prospe
 
 Outreach: one letter, not a mail-merge file, no contact tracker, no do-not-contact list, no opt-out that is stored and always honored. Phone and text are not offered, which matches the brief. The letter is a template and has not had owner legal review. It does not include a physical postal address block for CAN-SPAM.
 
-Agent workspace: buyer/agent is a toggle, not accounts. No client profiles, branded share link, pipeline, CRM export, or team roles.
+Agent workspace: buyer/agent is a toggle, not accounts. A pipeline stage and a portfolio mark stay on this device. No client profiles, branded share link, CRM export, or team roles.
 
 Buyer guidance: no first-run walkthrough, no glossary. Compare is the whole shortlist. Spreadsheet export exists.
 

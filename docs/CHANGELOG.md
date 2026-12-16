@@ -2,6 +2,10 @@
 
 Plain-language notes for the owner. Newest cycle at the top.
 
+## Compare, pipeline, and portfolio — 15 December 2026
+
+Open Compare. The shortlist shows the price already used for the score and a value only when you have typed sales. You can set a pipeline stage, or mark a parcel as one you hold. Pipeline groups those stages. Portfolio adds assessed totals, and values you typed, only when every parcel in it already has that figure. A missing figure leaves the total blank. Nothing is stored in a new database table. The marks stay on this device with the rest of the parcel data. Landscape does not assign a stage from the owner record.
+
 ## Returns on a parcel — 15 December 2026
 
 Open any parcel and tap Returns. Yearly rent, vacancy, and operating expenses stay blank until you type them. A blank is not treated as zero, and Landscape does not look up a rent. If you already typed sales on Value, that likely price is used and labelled. If you already entered a payment, that yearly principal and interest is used and labelled. A repair total, when one is saved, is shown and is not subtracted as a yearly expense. Cap rate, cash-on-cash, and debt coverage each stay blank until their own inputs are present. The draft legal sentence is still not shown.
